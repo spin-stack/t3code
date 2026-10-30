@@ -64,6 +64,7 @@ import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthentication
 import { useSecretSources } from "./SecretSourceInput";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
+import { SHOW_PROVIDER_LOGIN } from "../../spin/providerLogin";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -396,6 +397,7 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
   const choosesCodexAccount =
+    SHOW_PROVIDER_LOGIN &&
     driver === CODEX_DRIVER_KIND &&
     offerChatGptAccount &&
     !driverLocks?.configKeys.has("setupMode");
@@ -479,6 +481,7 @@ export function AddProviderInstanceDialog({
     }
     onCreated?.(id, driver);
     if (
+      SHOW_PROVIDER_LOGIN &&
       signInAfterAdding &&
       !closed.current &&
       (driver === CODEX_DRIVER_KIND || choice.kind === "agent" || choice.kind === "agentId")

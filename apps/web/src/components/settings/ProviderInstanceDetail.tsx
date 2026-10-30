@@ -92,6 +92,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import type { SecretSource } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SHOW_PROVIDER_LOGIN } from "../../spin/providerLogin";
 
 const NO_PROJECTS: ReadonlyArray<{
   readonly id: ProjectId;
@@ -264,6 +265,7 @@ export function ProviderInstanceDetail({
   const strongAdvisory = view.hasCompatibilityWarning || isReinstall;
   // The account rows below offer the install or the sign-in.
   const fixedByAccountRow =
+    SHOW_PROVIDER_LOGIN &&
     !readOnly &&
     provider !== undefined &&
     (provider.installed
