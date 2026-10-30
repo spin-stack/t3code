@@ -92,6 +92,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import type { SecretSource } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SHOW_UPDATE_NOTICES } from "../../spin/hidden";
 
 const NO_PROJECTS: ReadonlyArray<{
   readonly id: ProjectId;
@@ -513,7 +514,7 @@ export function ProviderInstanceDetail({
                 <p className="text-muted-foreground [overflow-wrap:anywhere]">
                   <InlineCodeText>{problemDetail}</InlineCodeText>
                 </p>
-                {missing?.installCommand ? (
+                {SHOW_UPDATE_NOTICES && missing?.installCommand ? (
                   <ManualCommand command={missing.installCommand} name={name} installs />
                 ) : null}
               </AlertDescription>
