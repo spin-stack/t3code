@@ -311,6 +311,7 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { visiblePaletteActions } from "~/spin/hidden";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -2212,7 +2213,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups({ actionItems: visiblePaletteActions(actionItems), recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2255,7 +2256,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(visiblePaletteActions(actionItems), deferredQuery),
             },
           }
         : {}),

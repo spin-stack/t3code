@@ -90,6 +90,7 @@ import {
   providerAuthLabel,
 } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SHOW_UPDATE_NOTICES } from "../../spin/hidden";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -885,14 +886,18 @@ export function ProviderInstanceCard({
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
-  const updateAdvisory = getProviderVersionAdvisoryPresentation(
-    liveProvider?.versionAdvisory,
-    liveProvider?.compatibilityAdvisory,
-    enabled,
-    m,
-  );
+  const updateAdvisory = SHOW_UPDATE_NOTICES
+    ? getProviderVersionAdvisoryPresentation(
+        liveProvider?.versionAdvisory,
+        liveProvider?.compatibilityAdvisory,
+        enabled,
+        m,
+      )
+    : null;
   const reinstallCommand =
-    enabled && !updateAdvisory ? getProviderReinstallCommand(liveProvider) : null;
+    SHOW_UPDATE_NOTICES && enabled && !updateAdvisory
+      ? getProviderReinstallCommand(liveProvider)
+      : null;
   const isReinstall = reinstallCommand !== null;
   const versionAdvisory =
     updateAdvisory ??
