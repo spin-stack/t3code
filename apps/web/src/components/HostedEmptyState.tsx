@@ -10,6 +10,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
+import { SPINBOX_WITHOUT_PRIMARY } from "../spin/noPrimary";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -35,33 +36,44 @@ export function HostedEmptyState() {
           </div>
         </WorkspacePageHeader>
 
-        <Empty className="flex-1">
-          <EmptyHeader>
-            <EmptyTitle>
-              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
-            </EmptyTitle>
-            <EmptyDescription>
+        {SPINBOX_WITHOUT_PRIMARY ? (
+          <Empty className="flex-1">
+            <EmptyHeader>
+              <EmptyTitle>No chat open</EmptyTitle>
+              <EmptyDescription>
+                Open a chat from the list, or start a new thread in one of your projects.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <Empty className="flex-1">
+            <EmptyHeader>
+              <EmptyTitle>
+                {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
+              </EmptyTitle>
+              <EmptyDescription>
+                {localEnvironmentOff ? (
+                  <T>Turn it back on, or connect a different computer.</T>
+                ) : cloudEnabled ? (
+                  <T>Your agents run on your computer.</T>
+                ) : (
+                  <T>Your agents run on your computer. Start T3 Code there first.</T>
+                )}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
               {localEnvironmentOff ? (
-                <T>Turn it back on, or connect a different computer.</T>
-              ) : cloudEnabled ? (
-                <T>Your agents run on your computer.</T>
+                <Button render={<Link to="/settings/connections" />} size="sm">
+                  <T>Open Environments</T>
+                </Button>
               ) : (
-                <T>Your agents run on your computer. Start T3 Code there first.</T>
+                <ol className="w-full space-y-4 text-left">
+                  {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
+                </ol>
               )}
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {localEnvironmentOff ? (
-              <Button render={<Link to="/settings/connections" />} size="sm">
-                <T>Open Environments</T>
-              </Button>
-            ) : (
-              <ol className="w-full space-y-4 text-left">
-                {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
-              </ol>
-            )}
-          </EmptyContent>
-        </Empty>
+            </EmptyContent>
+          </Empty>
+        )}
       </div>
     </SidebarInset>
   );
