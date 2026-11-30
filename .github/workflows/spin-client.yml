@@ -59,6 +59,40 @@ jobs:
         working-directory: apps/web
         run: pnpm exec vp test run --project unit src/spin
 
+      # The patches' browser tests (src/spin/*.browser.test.tsx) mount the client in headless
+      # Chromium, the build the pinned Playwright names. Installed as upstream's CI installs it: the
+      # shell alone, and the system libraries only when the runner lacks one.
+      - name: Install Chromium
+        working-directory: apps/web
+        run: |
+          node node_modules/playwright/cli.js install --only-shell chromium
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      # A file can fail to load before any of its assertions run: vitest's Playwright module mocks
+      # (the tests' vi.mock of the connection driver) lose a race in about one run in seven. Such a
+      # run says nothing, so it runs again, three runs at most. A failed assertion, or any other
+      # error, fails the step at once.
+      - name: Test the patches in Chromium
+        working-directory: apps/web
+        env:
+          NO_COLOR: "1"
+        run: |
+          for run in 1 2 3; do
+            if pnpm exec vp test run --project browser src/spin 2>&1 | tee browser.log; then
+              exit 0
+            fi
+            if grep -qE '^ *Tests .*failed' browser.log ||
+              ! grep -qE 'Failed to import test file|error when mocking a module|did not become ready' browser.log; then
+              exit 1
+            fi
+            echo "::warning::A browser test file did not load, before any assertion (run ${run} of 3)."
+          done
+          exit 1
+
       # A tag's client says the tag's version. Left to itself the build reads the version from a
       # tag on the commit, which this one-commit clone does not fetch, and falls back to the
       # manifest's: upstream's previous release.
