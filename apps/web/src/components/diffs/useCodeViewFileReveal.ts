@@ -4,7 +4,7 @@ import type {
   FileDiffMetadata,
   SelectionSide,
 } from "@pierre/diffs";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface FileRevealHandle {
   getInstance():
@@ -177,5 +177,7 @@ export function createCodeViewFileReveal() {
 
 export function useCodeViewFileReveal() {
   const [reveal] = useState(createCodeViewFileReveal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a file revealed while collapsed and off screen expands with no post-render call, so nothing else re-checks the pending reveal (spin-stack/spin#2064)
+  useEffect(() => reveal.flush());
   return reveal;
 }
