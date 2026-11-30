@@ -232,6 +232,11 @@ describe("what the page asks to open", () => {
       { to: "chat", threadId: "t1", view: "compact" },
     ],
     [
+      "a chat's diff panel alone, in the changes view",
+      { workspaceId: "w1", thread: "t1", view: "changes" },
+      { to: "chat", threadId: "t1", view: "changes" },
+    ],
+    [
       "a whole chat, in any other view",
       { workspaceId: "w1", thread: "t1", view: "full" },
       { to: "chat", threadId: "t1" },
