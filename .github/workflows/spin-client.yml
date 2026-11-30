@@ -73,7 +73,7 @@ jobs:
           fi
 
       # A file can fail to load before any of its assertions run: vitest's Playwright module mocks
-      # (the tests' vi.mock of the connection driver) lose a race in about one run in seven. Such a
+      # (the tests' vi.mock of the connection driver) lose a race, in 7 of 36 runs measured. Such a
       # run says nothing, so it runs again, three runs at most. A failed assertion, or any other
       # error, fails the step at once.
       - name: Test the patches in Chromium
