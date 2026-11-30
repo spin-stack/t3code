@@ -249,10 +249,17 @@ export function createSpinboxOpener(deps: {
       environment,
     };
   };
-  return async (workspaceId: string, landing: SpinboxLanding): Promise<void> => {
+  const failed = (error: unknown) => ({
+    error: error instanceof Error ? error.message : String(error),
+  });
+  // An open resolves to the workspace opened, or to why it was not, which the page has been told.
+  return async (
+    workspaceId: string,
+    landing: SpinboxLanding,
+  ): Promise<Opened | { readonly error: string }> => {
     let pending = opening.get(workspaceId);
     // The open already under way lands where it was asked, and tells the page.
-    if (pending !== undefined && landing.to === "here") return;
+    if (pending !== undefined && landing.to === "here") return pending.catch(failed);
     if (pending === undefined) {
       pending = savedOrPaired(workspaceId);
       opening.set(workspaceId, pending);
@@ -260,16 +267,20 @@ export function createSpinboxOpener(deps: {
       void pending.then(settled, settled);
     }
     try {
-      await deps.land(await pending, landing);
+      const opened = await pending;
+      await deps.land(opened, landing);
       window.spinboxOpened?.(workspaceId);
+      return opened;
     } catch (error) {
-      window.spinboxOpened?.(workspaceId, error instanceof Error ? error.message : String(error));
+      const why = failed(error);
+      window.spinboxOpened?.(workspaceId, why.error);
+      return why;
     }
   };
 }
 
 /** The T3 project at dir in environment, once that environment's shell has it. */
-async function projectAt(environmentId: EnvironmentId, dir: string) {
+export async function projectAt(environmentId: EnvironmentId, dir: string) {
   const find = () =>
     appAtomRegistry
       .get(environmentProjects.projectsAtom)
