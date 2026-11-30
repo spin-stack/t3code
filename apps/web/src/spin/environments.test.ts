@@ -270,4 +270,24 @@ describe("opening a Spinbox workspace", () => {
     expect(window.spinboxPair).toHaveBeenCalledWith("w9");
     expect(landed(land)).toEqual([["e1", { to: "new" }]]);
   });
+
+  it("is the workspace it opened or why not, and where it is, the open under way's", async () => {
+    let answer: (url: string) => void = () => {};
+    const answered = new Promise<string>((resolve) => (answer = resolve));
+    const window = page(
+      [
+        { ...env, workspaceId: "w1" },
+        { ...env, workspaceId: "w2" },
+      ],
+      (w) => (w === "w1" ? answered : Promise.reject(new Error("It could not wake."))),
+    );
+    const { open } = opener(nothingSaved);
+    const first = open("w1", { to: "new" });
+    const here = open("w1", { to: "here" });
+    answer(url("w1"));
+    expect(await here).toMatchObject({ environmentId: "e1" });
+    expect(await first).toMatchObject({ environmentId: "e1" });
+    expect(await open("w2", { to: "here" })).toEqual({ error: "It could not wake." });
+    expect(window.spinboxOpened.mock.calls).toEqual([["w1"], ["w2", "It could not wake."]]);
+  });
 });
