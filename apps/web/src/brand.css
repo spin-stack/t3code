@@ -1,0 +1,86 @@
+/* Written by `task palette` from palette.toml (spin-stack/brand). Edit palette.toml, not this file. */
+html:root {
+  --background: #ffffff;
+  --foreground: #111827;
+  --card: #ffffff;
+  --card-foreground: #111827;
+  --surface-raised: #ffffff;
+  --popover: #ffffff;
+  --popover-foreground: #111827;
+  --primary: #111827;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f4f9;
+  --secondary-foreground: #111827;
+  --muted: #e0e6f1;
+  --muted-foreground: #515c72;
+  --accent: #e0e6f1;
+  --accent-foreground: #111827;
+  --message-surface: #e0e6f1;
+  --message-action-hover: #2e3441;
+  --border: #c4ccd9;
+  --input: #c4ccd9;
+  --ring: #024f6a;
+  --error: #9a1f60;
+  --error-foreground: #9a1f60;
+  --tool-error-icon: #9a1f60;
+  --error-surface: color-mix(in srgb, var(--error) 12%, transparent);
+  --warning: #845000;
+  --warning-foreground: #845000;
+  --warning-surface: color-mix(in srgb, var(--warning) 12%, transparent);
+  --success: #0f6844;
+  --success-foreground: #0f6844;
+  --info: #024f6a;
+  --info-foreground: #024f6a;
+  --update-foreground: #024f6a;
+  --app-scrollbar-thumb: #c4ccd9;
+  --app-scrollbar-thumb-hover: #748099;
+}
+html.dark:root {
+  --background: #09101f;
+  --foreground: #eaf0f6;
+  --card: #121a2e;
+  --card-foreground: #eaf0f6;
+  --surface-raised: #121a2e;
+  --popover: #26334f;
+  --popover-foreground: #eaf0f6;
+  --primary: #26bded;
+  --primary-foreground: #0b1220;
+  --secondary: #1b263e;
+  --secondary-foreground: #eaf0f6;
+  --muted: #1b263e;
+  --muted-foreground: #9aa7bb;
+  --accent: #1b263e;
+  --accent-foreground: #eaf0f6;
+  --message-surface: #1b263e;
+  --message-action-hover: #21a6d1;
+  --border: #313e5a;
+  --input: #313e5a;
+  --ring: #54cff5;
+  --error: #ee7bb0;
+  --error-foreground: #ee7bb0;
+  --tool-error-icon: #ee7bb0;
+  --error-surface: color-mix(in srgb, var(--error) 12%, transparent);
+  --warning: #e3b04b;
+  --warning-foreground: #e3b04b;
+  --warning-surface: color-mix(in srgb, var(--warning) 12%, transparent);
+  --success: #4cc38a;
+  --success-foreground: #4cc38a;
+  --info: #54cff5;
+  --info-foreground: #54cff5;
+  --update-foreground: #54cff5;
+  --app-scrollbar-thumb: #313e5a;
+  --app-scrollbar-thumb-hover: #697997;
+  --terminal-background: #0a0c10;
+  --terminal-foreground: #e6ebf2;
+  --terminal-cursor: #27bfe8;
+  --terminal-selection-background: #2c3a55;
+}
+html:root {
+  --radius: 6px;
+  --control-radius: 6px;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --diff-addition-foreground: var(--success-foreground);
+  --diff-deletion-foreground: var(--error-foreground);
+  --surface-grain: none;
+}
