@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  chatLocation,
   createSpinboxForgetter,
   createSpinboxOpener,
   pairingInput,
@@ -225,6 +226,16 @@ describe("what the page asks to open", () => {
       { workspaceId: "w1", thread: "0b33-7b64_ae5d" },
       { to: "chat", threadId: "0b33-7b64_ae5d" },
     ],
+    [
+      "a chat's pending request alone, in the compact view",
+      { workspaceId: "w1", thread: "t1", view: "compact" },
+      { to: "chat", threadId: "t1", view: "compact" },
+    ],
+    [
+      "a whole chat, in any other view",
+      { workspaceId: "w1", thread: "t1", view: "full" },
+      { to: "chat", threadId: "t1" },
+    ],
     ["a new chat, naming none", { workspaceId: "w1" }, { to: "new" }],
     ["no landing, for a thread that is a path", { workspaceId: "w1", thread: "/e1/t1" }, undefined],
     ["no landing, for a thread that is empty", { workspaceId: "w1", thread: "" }, undefined],
@@ -238,6 +249,19 @@ describe("what the page asks to open", () => {
     ["not an object", "w1"],
   ])("is nothing for %s", (_, told) => {
     expect(readOpening(told)).toBeUndefined();
+  });
+
+  it("lands a chat on its thread's route, the compact view by its search and the whole by none", () => {
+    const environmentId = EnvironmentId.make("e1");
+    const route = { to: "/$environmentId/$threadId", params: { environmentId, threadId: "t1" } };
+    expect(chatLocation(environmentId, { to: "chat", threadId: "t1", view: "compact" })).toEqual({
+      ...route,
+      search: { view: "compact" },
+    });
+    expect(chatLocation(environmentId, { to: "chat", threadId: "t1" })).toEqual({
+      ...route,
+      search: {},
+    });
   });
 });
 

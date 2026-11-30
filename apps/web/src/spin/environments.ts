@@ -39,9 +39,12 @@ export interface SpinboxEnvironment {
   readonly dir: string;
 }
 
-/** Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. */
+/**
+ * Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. A
+ * chat in the compact view is its oldest pending request alone, the Inbox's side panel.
+ */
 type SpinboxLanding =
-  | { readonly to: "chat"; readonly threadId: string }
+  | { readonly to: "chat"; readonly threadId: string; readonly view?: "compact" }
   | { readonly to: "new" }
   | { readonly to: "here" };
 
@@ -122,7 +125,7 @@ function subscribe(changed: () => void): () => void {
   window.addEventListener("spinbox:environments", changed);
   return () => window.removeEventListener("spinbox:environments", changed);
 }
-function useSpinboxEnvironments(): SpinboxEnvironment[] {
+export function useSpinboxEnvironments(): SpinboxEnvironment[] {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
@@ -252,8 +255,9 @@ export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: bool
 const threadIdPattern = /^[A-Za-z0-9_-]+$/;
 
 /**
- * readOpening is what the page asked to open: the workspace, and the chat its thread id names or a
- * new one. undefined where it named no workspace; a landing of undefined where the thread is no id.
+ * readOpening is what the page asked to open: the workspace, and the chat its thread id names, whole
+ * or in the compact view, or a new one. undefined where it named no workspace; a landing of
+ * undefined where the thread is no id.
  */
 export function readOpening(
   told: unknown,
@@ -266,7 +270,7 @@ export function readOpening(
     workspaceId: r.workspaceId,
     landing:
       text(r.thread) && threadIdPattern.test(r.thread)
-        ? { to: "chat", threadId: r.thread }
+        ? { to: "chat", threadId: r.thread, ...(r.view === "compact" ? { view: "compact" } : {}) }
         : undefined,
   };
 }
@@ -323,6 +327,18 @@ export function createSpinboxOpener(deps: {
   };
 }
 
+/** Where the router shows a chat landed on: its thread's route, the compact view by its search. */
+export function chatLocation(
+  environmentId: EnvironmentId,
+  landing: Extract<SpinboxLanding, { to: "chat" }>,
+) {
+  return {
+    to: "/$environmentId/$threadId",
+    params: { environmentId, threadId: landing.threadId },
+    search: landing.view === undefined ? {} : { view: landing.view },
+  } as const;
+}
+
 /** The T3 project at dir in environment, once that environment's shell has it. */
 async function projectAt(environmentId: EnvironmentId, dir: string) {
   const find = () =>
@@ -363,10 +379,7 @@ function useOpenSpinboxEnvironment() {
     },
     land: async ({ environmentId, environment }, landing) => {
       if (landing.to === "chat") {
-        await router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: landing.threadId },
-        });
+        await router.navigate(chatLocation(environmentId, landing));
       } else if (landing.to === "new") {
         const project = await projectAt(environmentId, environment.dir);
         await handleNewThread(scopeProjectRef(project.environmentId, project.id));
