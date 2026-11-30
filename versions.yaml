@@ -1,0 +1,11 @@
+- name: brand
+  kind: git
+  source: https://github.com/spin-stack/brand
+  version: v20261122.01
+  pin: 591ae52460634d893e04410b75dd432f1fad5da3
+  track: github-release
+  note: >-
+    The client's palette and faces, which brand's report (`task consumers` in spin-stack/brand)
+    holds this fork's spin branch to. After a bump: apps/web/src/brand.css is the release's
+    dist/t3code.css, copied whole, and the two @fontsource packages in apps/web/package.json move
+    to the versions brand's versions.yaml names, exactly.
