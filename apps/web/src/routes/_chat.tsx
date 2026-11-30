@@ -6,6 +6,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+import { SpinboxLaunch } from "../spin/launch";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { SpinboxForget, SpinboxOpen, SpinboxPairing } from "../spin/environments";
 import { SpinboxPendingRequest } from "../spin/pendingRequest";
@@ -21,6 +22,7 @@ function ChatRouteLayout() {
   const compact = view === "compact" && shownTarget?.kind === "server" ? shownTarget : null;
   return (
     <>
+      <SpinboxLaunch />
       <SpinboxPairing environmentId={environmentId} />
       <SpinboxOpen />
       <SpinboxForget />
