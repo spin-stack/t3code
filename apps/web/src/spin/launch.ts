@@ -116,6 +116,13 @@ export function launchModes(
   };
 }
 
+/** The launches this client has under way, by task, each settled once answered: a delete of the
+ * task's thread waits for its launch (delete.ts), or T3 would make the thread after it. */
+const launching = new Map<string, Promise<void>>();
+
+/** launchUnderWay is the task's launch this client has not answered yet, or undefined. */
+export const launchUnderWay = (taskId: string): Promise<void> | undefined => launching.get(taskId);
+
 /**
  * createSpinboxLauncher starts each launch the page sent as T3's thread with the page's id, under
  * the command id spin-launch:<taskId> - T3 replays a command id it has committed, so a launch sent
@@ -169,10 +176,7 @@ export function createSpinboxLauncher(deps: {
     });
     return { taskId: launch.taskId, thread };
   };
-  return async (told: unknown): Promise<void> => {
-    const launch = readSpinboxLaunch(told);
-    const taskId = launch?.taskId ?? fieldsOf(told)?.taskId;
-    if (!isText(taskId)) return;
+  const answered = async (taskId: string, launch: Launch | undefined): Promise<void> => {
     const answer: SpinboxLaunched =
       launch === undefined
         ? { taskId, error: "The launch is not one this client reads." }
@@ -181,6 +185,17 @@ export function createSpinboxLauncher(deps: {
             error: error instanceof Error ? error.message : String(error),
           }));
     window.spinboxLaunched?.(answer);
+  };
+  return (told: unknown): Promise<void> => {
+    const launch = readSpinboxLaunch(told);
+    const taskId = launch?.taskId ?? fieldsOf(told)?.taskId;
+    if (!isText(taskId)) return Promise.resolve();
+    const run = answered(taskId, launch);
+    launching.set(taskId, run);
+    void run.finally(() => {
+      if (launching.get(taskId) === run) launching.delete(taskId);
+    });
+    return run;
   };
 }
 
