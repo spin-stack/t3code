@@ -9,6 +9,7 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { SpinboxLaunch } from "../spin/launch";
 import { SpinboxDelete } from "../spin/delete";
+import { SpinboxCreatePr } from "../spin/createPr";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { SpinboxOpen, SpinboxPairing } from "../spin/environments";
 
@@ -22,6 +23,7 @@ function ChatRouteLayout() {
     <>
       <SpinboxLaunch />
       <SpinboxDelete />
+      <SpinboxCreatePr />
       <SpinboxPairing environmentId={environmentId} />
       <SpinboxOpen />
       {shownTarget?.kind === "server" && !modalOpen ? (
