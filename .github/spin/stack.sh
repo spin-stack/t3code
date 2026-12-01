@@ -9,7 +9,7 @@
 # rerere on, git replays the resolution next time.
 set -eu
 base=${1:?usage: stack.sh <upstream tag>}
-patches="workflows trim-nav no-welcome no-open-in only-claude-codex provider-login spinbox-environments spinbox-new-thread spinbox-thread-list spinbox-thread-cache spinbox-no-primary spinbox-names spinbox-framed spinbox-keys spinbox-state-words spinbox-compact-view spinbox-launch spinbox-delete-thread spinbox-changes-view spinbox-changes-files"
+patches="workflows trim-nav no-welcome no-open-in only-claude-codex provider-login spinbox-environments spinbox-new-thread spinbox-thread-list spinbox-thread-cache spinbox-no-primary spinbox-names spinbox-framed spinbox-keys spinbox-state-words spinbox-compact-view spinbox-launch spinbox-delete-thread spinbox-changes-view spinbox-changes-files spinbox-create-pr"
 
 git config rerere.enabled true
 git switch -C spin "$base"
