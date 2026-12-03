@@ -135,6 +135,7 @@ import {
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isSpinProvider } from "../../spin/providers";
 
 function providerInstanceName(instance: ProviderInstanceConfig): string {
   return (
@@ -169,7 +170,7 @@ function providerConfigString(config: unknown, key: string): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-const PROVIDER_SETTINGS = providerClients.definitions.map((definition) => ({
+const PROVIDER_SETTINGS = providerClients.definitions.filter(isSpinProvider).map((definition) => ({
   provider: definition.driverKind,
   hasDefaultInstance: definition.hasDefaultInstance !== false,
 }));
