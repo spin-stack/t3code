@@ -28,6 +28,8 @@ export function visibleNavGroups<
 /** Pages Spinbox hides besides settings: a link to one lands on the app's start instead. */
 export const HIDDEN_PATHS: ReadonlySet<string> = new Set([
   "/pull-requests",
+  "/issues",
+  "/workflows",
   "/usage",
   "/connect",
   "/connect-agent",
@@ -54,6 +56,8 @@ export const HIDDEN_PALETTE_ACTIONS: ReadonlySet<string> = new Set([
   "action:open-thread-pull-requests",
   "action:link-pull-request",
   "action:usage",
+  "action:issues",
+  "action:workflows",
   "action:share-thread-with-guest",
   "action:add-project:connect-environment",
   "action:add-project:wsl-folder",
