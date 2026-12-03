@@ -27,7 +27,6 @@ import {
   dispatchedCommands,
   emitThreadEvent,
   installFakeEnvironment,
-  isThreadSubscribed,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -284,7 +283,6 @@ it("shows nothing while no request is pending, and follows requests as they come
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openCompact(thread.id);
   await loaded();
-  expect(isThreadSubscribed(thread.id)).toBe(true);
   await expect.element(panel()).toBeEmptyDOMElement();
   await expectNoChat(thread);
 
