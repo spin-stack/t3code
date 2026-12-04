@@ -74,6 +74,7 @@ import {
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
+import { SPINBOX_MODEL_KEYS } from "../../spin/providerLogin";
 
 type ModelPickerItem = {
   slug: string;
@@ -238,9 +239,11 @@ function ModelPickerProviderNotices({
                   onOpenProviderSetup?.(entry.instanceId);
                 }}
               >
-                {setupEntries.length > 1
-                  ? gt("Set up {provider}", { provider: entry.displayName })
-                  : gt("Open provider setup")}
+                {SPINBOX_MODEL_KEYS
+                  ? `Add a model key for ${entry.displayName}`
+                  : setupEntries.length > 1
+                    ? gt("Set up {provider}", { provider: entry.displayName })
+                    : gt("Open provider setup")}
               </InlineButton>
             </div>
           ))}
