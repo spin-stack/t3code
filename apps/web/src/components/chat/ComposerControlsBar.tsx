@@ -24,7 +24,7 @@ import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { SPINBOX_SIGN_IN } from "../../spin/providerLogin";
+import { SPINBOX_MODEL_KEYS } from "../../spin/providerLogin";
 import {
   ComposerEffortColumn,
   ComposerPickerFooter,
@@ -263,8 +263,8 @@ export function ComposerControlsBar(props: {
     >
       <CircleAlertIcon className="size-4" />
       {providerSetupInstanceId
-        ? SPINBOX_SIGN_IN
-          ? "Sign in"
+        ? SPINBOX_MODEL_KEYS
+          ? "Add a model key"
           : gt("Open provider settings")
         : gt("No provider available")}
     </ComposerControl>
