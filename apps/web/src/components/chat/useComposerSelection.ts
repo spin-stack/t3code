@@ -7,7 +7,7 @@ import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraf
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { openSpinboxSignIn } from "../../spin/providerLogin";
+import { openSpinboxModelKeys } from "../../spin/providerLogin";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
@@ -111,9 +111,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
 
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
-    // Spinbox: its own sign-in, above this client, signs the workspace's providers in.
+    // Spinbox: the page above this client says which CLIs have no model key and where to add one.
     if (
-      openSpinboxSignIn(appAtomRegistry.get(environmentCatalog.catalogValueAtom), environmentId)
+      openSpinboxModelKeys(appAtomRegistry.get(environmentCatalog.catalogValueAtom), environmentId)
     ) {
       return;
     }
