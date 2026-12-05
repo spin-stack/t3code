@@ -201,6 +201,8 @@ export default defineConfig({
       "apps/mobile/modules/t3-highlights/cpp/generated/**",
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
       "*.icon/**",
+      // spin-stack/brand's dist/t3code.css, copied byte for byte: brand's report compares the bytes.
+      "apps/web/src/brand.css",
     ],
     sortPackageJson: {},
     overrides: [
