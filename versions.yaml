@@ -1,8 +1,8 @@
 - name: brand
   kind: git
   source: https://github.com/spin-stack/brand
-  version: v20261122.01
-  pin: 591ae52460634d893e04410b75dd432f1fad5da3
+  version: v20261205.01
+  pin: 3b33d5ceab0198fd3a4492326230bb45c8a55a0e
   track: github-release
   note: >-
     The client's palette and faces, which brand's report (`task consumers` in spin-stack/brand)
