@@ -4,10 +4,10 @@ import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/geist/400.css";
+import "@fontsource/geist/500.css";
+import "@fontsource/geist/600.css";
+import "@fontsource/geist-mono/400.css";
 import "~/index.css";
 import "~/brand.css";
 import { AppRoot } from "~/AppRoot";
@@ -122,6 +122,6 @@ it("framed, the client draws in the page's theme over a palette stored from earl
   window.spinboxTheme = "light";
   window.dispatchEvent(new CustomEvent("spinbox:theme", { detail: "light" }));
   await vi.waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(false));
-  expect(rootColor("--background")).toBe("#FFFFFF");
+  expect(rootColor("--background")).toBe("#F1F4F9");
   await shot("framed-light");
 });

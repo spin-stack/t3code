@@ -11,10 +11,9 @@ import {
 } from "@t3tools/contracts";
 
 // brand.css's --font-sans and --font-mono, which these complete when a person picks a font.
-export const DEFAULT_SANS_FONT_STACK = '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+export const DEFAULT_SANS_FONT_STACK = '"Geist", system-ui, -apple-system, "Segoe UI", sans-serif';
 
-export const DEFAULT_CODE_FONT_STACK =
-  '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace';
+export const DEFAULT_CODE_FONT_STACK = '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace';
 
 export const TYPOGRAPHY_ADVANCED_STORAGE_KEY = "t3code:typography-advanced";
 
