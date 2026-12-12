@@ -7,8 +7,10 @@ import {
   type StartThreadTurnInput,
 } from "@t3tools/client-runtime/operations";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthOrchestrationOperateScope,
   CommandId,
   type EnvironmentId,
   ModelSelection,
@@ -25,6 +27,7 @@ import { newMessageId } from "../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
+import { environmentSession, sessionHasScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { waitForAtomValue } from "../state/waitForAtomValue";
@@ -137,6 +140,8 @@ export function createSpinboxLauncher(deps: {
   readonly config: (
     environmentId: EnvironmentId,
   ) => Promise<Pick<ServerConfig, "settings" | "providers">>;
+  /** Settles once the environment's T3 has said whether this client may start a thread there. */
+  readonly answered: (environmentId: EnvironmentId) => Promise<void>;
   /** T3's launch of a thread with its first turn, answering the thread it launched. */
   readonly start: (environmentId: EnvironmentId, input: StartThreadTurnInput) => Promise<ThreadId>;
 }) {
@@ -151,6 +156,9 @@ export function createSpinboxLauncher(deps: {
       project,
     );
     if (modelSelection === null) throw new Error("No provider in the workspace can run a task.");
+    // T3 refuses a command until the session's grants have arrived, and a workspace paired a
+    // moment ago has not said them yet (spin-stack/spin#3004).
+    await deps.answered(environmentId);
     const title = deriveThreadTitleSeed({ text: launch.text, attachments: [] });
     const createdAt = new Date().toISOString();
     const createThread = {
@@ -214,6 +222,21 @@ async function serverConfig(environmentId: EnvironmentId) {
 }
 
 /**
+ * Settles once the environment's T3 has granted this client the right to operate its threads or
+ * said it does not, or after 30 s: T3's check then says which.
+ */
+async function sessionAnswered(environmentId: EnvironmentId) {
+  await waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentSession.sessionStateAtom(environmentId),
+    predicate: (session) =>
+      sessionHasScope(session, AuthOrchestrationOperateScope) ||
+      sessionDeniesScope(session, AuthOrchestrationOperateScope),
+    timeoutMs: 30_000,
+  });
+}
+
+/**
  * SpinboxLaunch starts what the page hands this client to launch (window.spinboxLaunches,
  * "spinbox:launch"), each taken once. It draws nothing.
  */
@@ -225,6 +248,7 @@ export function SpinboxLaunch() {
       open: (workspaceId) => open(workspaceId, { to: "here" }),
       project: projectAt,
       config: serverConfig,
+      answered: sessionAnswered,
       start: async (environmentId, input) => {
         const started = await startTurn({ environmentId, input });
         if (started._tag === "Failure") throw squashAtomCommandFailure(started);
