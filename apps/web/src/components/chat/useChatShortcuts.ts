@@ -13,6 +13,7 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
+import { isSpinboxFramed } from "../../spin/keys";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 type ChatShortcutHandler = (context: {
@@ -81,7 +82,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     const shortcutContext = input.getShortcutContext(event.target);
 
+    // Framed, a letter typed outside the composer is the page's (spin/keys.ts).
     if (
+      !isSpinboxFramed() &&
       !inSideChatPane &&
       !shortcutContext.terminalFocus &&
       !shortcutContext.modelPickerOpen &&
