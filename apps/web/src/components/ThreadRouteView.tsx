@@ -13,6 +13,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
+import { SpinboxCachedThread, SpinboxThreadCacheWriter } from "../spin/threadCache";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -234,14 +235,31 @@ export function ThreadRouteView({
     );
   }
 
+  // Spinbox: a chat of a workspace still waking reads from what this browser kept of it.
+  const spinboxWaking =
+    view === null &&
+    redirect === null &&
+    !background &&
+    renderState !== "missing" &&
+    typeof window !== "undefined" &&
+    typeof window.spinboxPair === "function";
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
       <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+        <HiddenThreadContext value={background}>
+          {spinboxWaking && serverThreadRef ? (
+            <SpinboxCachedThread threadRef={serverThreadRef} />
+          ) : (
+            view
+          )}
+        </HiddenThreadContext>
       </BackgroundThreadContext>
+      {serverThreadRef && renderState === "ready" ? (
+        <SpinboxThreadCacheWriter threadRef={serverThreadRef} />
+      ) : null}
       {background ? null : redirect}
     </SidebarInset>
   );
