@@ -28,7 +28,8 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { ChangedFiles } from "../spin/changes.logic";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -228,6 +229,8 @@ interface DiffPanelProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
+  /** Spinbox: the files shown and their reveal, for the changes view's j and k (spin/changes). */
+  filesRef?: Ref<ChangedFiles>;
 }
 
 export default function DiffPanel({
@@ -235,6 +238,7 @@ export default function DiffPanel({
   composerDraftTarget,
   workspaceMutationId,
   visible,
+  filesRef,
 }: DiffPanelProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -827,6 +831,7 @@ export default function DiffPanel({
     codeViewReveal.request(file.fileKey);
     return true;
   };
+  useImperativeHandle(filesRef, () => ({ files: codeViewFiles, reveal: revealDiffFile }));
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
