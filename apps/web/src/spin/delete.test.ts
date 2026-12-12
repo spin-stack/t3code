@@ -137,6 +137,7 @@ describe("deleting a task's thread", () => {
           defaultModelSelection: null,
         }) as unknown as EnvironmentProject,
       config: async () => ({ settings: DEFAULT_SERVER_SETTINGS, providers: [] }),
+      answered: async () => {},
       start: (_: EnvironmentId, _input: StartThreadTurnInput) => {
         asked();
         return thread;
