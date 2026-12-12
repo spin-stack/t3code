@@ -313,6 +313,7 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+import { SPINBOX_MODEL_KEYS } from "../../spin/providerLogin";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -3789,7 +3790,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       theme={resolvedTheme}
                     />
                   ) : showProviderUnavailable ? (
-                    gt("Enable a provider in Settings")
+                    SPINBOX_MODEL_KEYS ? (
+                      "Add a model key for Claude Code or Codex"
+                    ) : (
+                      gt("Enable a provider in Settings")
+                    )
                   ) : (
                     gt("Ask anything...")
                   )}
@@ -3988,7 +3993,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : projectSelectionRequired
                             ? gt("Choose a project above to start a thread")
                             : showProviderUnavailable
-                              ? gt("Enable a provider in Settings to send a message")
+                              ? SPINBOX_MODEL_KEYS
+                                ? "Add a model key for Claude Code or Codex to send a message"
+                                : gt("Enable a provider in Settings to send a message")
                               : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
