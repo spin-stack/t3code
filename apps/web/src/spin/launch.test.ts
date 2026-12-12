@@ -136,6 +136,7 @@ describe("launching a task", () => {
         workspaceRoot: dir,
       })) as unknown as (environmentId: EnvironmentId, dir: string) => Promise<EnvironmentProject>,
       config: vi.fn(async () => ({ settings: settings(), providers: [claude, codex] })),
+      answered: vi.fn(async (_: EnvironmentId) => {}),
       start: vi.fn(async (_: EnvironmentId, input: StartThreadTurnInput) => input.threadId),
     };
     return { launch: createSpinboxLauncher(deps), deps, heard: page.spinboxLaunched };
@@ -164,6 +165,32 @@ describe("launching a task", () => {
         },
       },
     });
+    expect(heard.mock.calls).toEqual([[{ taskId: "task-1", thread: launch.thread }]]);
+  });
+
+  it("starts once the workspace's T3 has said what this client may do, not before (#3004)", async () => {
+    const { launch: start, deps, heard } = launcher();
+    // T3's own check: a command is refused until the session's grants have arrived.
+    let said = () => {};
+    let granted = false;
+    deps.answered.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          said = () => {
+            granted = true;
+            resolve();
+          };
+        }),
+    );
+    deps.start.mockImplementation(async (_, input) => {
+      if (!granted) throw new Error("This connection cannot change threads or projects.");
+      return input.threadId;
+    });
+    const launched = start(launch);
+    await vi.waitFor(() => expect(deps.answered).toHaveBeenCalledWith(environmentId));
+    expect(heard).not.toHaveBeenCalled();
+    said();
+    await launched;
     expect(heard.mock.calls).toEqual([[{ taskId: "task-1", thread: launch.thread }]]);
   });
 
