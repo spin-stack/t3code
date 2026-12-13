@@ -1,0 +1,5 @@
+/* The page framing the client names the thread and holds its actions (spin/framed.ts). The
+   attribute is one of upstream's theme CSS hooks (THEME_CSS_HOOKS), kept for selectors like this. */
+html[data-spinbox-framed] [data-chat-header] {
+  display: none;
+}
