@@ -221,14 +221,14 @@ describe("what this client forgets of what it saved", () => {
 describe("what the page asks to open", () => {
   it.each([
     [
-      "a chat, by its thread id",
-      { workspaceId: "w1", thread: "0b33-7b64_ae5d" },
-      { to: "chat", threadId: "0b33-7b64_ae5d" },
-    ],
-    [
       "a chat, by the thread id `t3 thread start` printed",
       { workspaceId: "w1", thread: "mcp:76a5aa94-ff1d-412a-a648-351d27365302" },
       { to: "chat", threadId: "mcp:76a5aa94-ff1d-412a-a648-351d27365302" },
+    ],
+    [
+      "a chat, by its thread id",
+      { workspaceId: "w1", thread: "0b33-7b64_ae5d" },
+      { to: "chat", threadId: "0b33-7b64_ae5d" },
     ],
     ["a new chat, naming none", { workspaceId: "w1" }, { to: "new" }],
     ["no landing, for a thread that is a path", { workspaceId: "w1", thread: "/e1/t1" }, undefined],
