@@ -249,7 +249,8 @@ export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: bool
   return !saved || wanted.state !== "ready";
 }
 
-const threadIdPattern = /^[A-Za-z0-9_-]+$/;
+// `t3 thread start` names its thread mcp:<uuid>, so a colon is part of an id; a slash never is.
+const threadIdPattern = /^[A-Za-z0-9_:-]+$/;
 
 /**
  * readOpening is what the page asked to open: the workspace, and the chat its thread id names or a
