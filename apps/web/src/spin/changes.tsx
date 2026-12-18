@@ -62,6 +62,7 @@ export function SpinboxChanges({ threadRef }: { readonly threadRef: ScopedThread
     };
   }, [step]);
   return (
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- Spinbox's own copy, in English as its dashboard is
     <SidebarInset aria-label="Changes" className="h-dvh min-h-0 overflow-hidden">
       {/* The file's own toggle in its header: the one element of a header outside the viewer's shadow root. */}
       {marked ? (
@@ -71,6 +72,7 @@ export function SpinboxChanges({ threadRef }: { readonly threadRef: ScopedThread
         <DiffPanel
           key={threadKey}
           mode="embedded"
+          threadRef={threadRef}
           composerDraftTarget={threadRef}
           workspaceMutationId={workspaceMutationId}
           visible
