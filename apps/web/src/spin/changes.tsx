@@ -19,11 +19,13 @@ export function SpinboxChanges({ threadRef }: { readonly threadRef: ScopedThread
   const turns = useThreadCheckpointSummaries(threadRef);
   const workspaceMutationId = deriveWorkspaceMutationId(items, turns.at(-1)?.completedAt ?? null);
   return (
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- Spinbox's own copy, in English as its dashboard is
     <SidebarInset aria-label="Changes" className="h-dvh min-h-0 overflow-hidden">
       <Suspense fallback={null}>
         <DiffPanel
           key={scopedThreadKey(threadRef)}
           mode="embedded"
+          threadRef={threadRef}
           composerDraftTarget={threadRef}
           workspaceMutationId={workspaceMutationId}
           visible
