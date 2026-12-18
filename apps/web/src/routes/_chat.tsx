@@ -12,6 +12,7 @@ import { SpinboxDelete } from "../spin/delete";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { SpinboxForget, SpinboxOpen, SpinboxPairing } from "../spin/environments";
 import { SpinboxPendingRequest } from "../spin/pendingRequest";
+import { SpinboxChanges } from "../spin/changes";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -19,9 +20,11 @@ function ChatRouteLayout() {
   // Spinbox: a chat of a workspace this client has not paired with pairs it, what the page asks to
   // open is opened, and a workspace it no longer lists is forgotten (spin/environments).
   const { environmentId } = useParams({ strict: false }) as { environmentId?: string };
-  // Spinbox: the Inbox's side panel shows a chat's pending request alone (spin/pendingRequest).
+  // Spinbox: the Inbox's side panel shows a chat's pending request alone (spin/pendingRequest), and
+  // a task page's Changes tab its diff panel alone (spin/changes).
   const { view } = useSearch({ strict: false }) as { view?: unknown };
   const compact = view === "compact" && shownTarget?.kind === "server" ? shownTarget : null;
+  const changes = view === "changes" && shownTarget?.kind === "server" ? shownTarget : null;
   return (
     <>
       <SpinboxLaunch />
@@ -29,11 +32,13 @@ function ChatRouteLayout() {
       <SpinboxPairing environmentId={environmentId} />
       <SpinboxOpen />
       <SpinboxForget />
-      {shownTarget?.kind === "server" && !modalOpen && compact === null ? (
+      {shownTarget?.kind === "server" && !modalOpen && compact === null && changes === null ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       {compact ? (
         <SpinboxPendingRequest threadRef={compact.threadRef} />
+      ) : changes ? (
+        <SpinboxChanges threadRef={changes.threadRef} />
       ) : shownTarget ? (
         <ThreadRouteView target={shownTarget} background={modalOpen} />
       ) : modalOpen ? (
