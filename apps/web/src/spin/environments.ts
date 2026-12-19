@@ -41,12 +41,19 @@ export interface SpinboxEnvironment {
 
 /**
  * Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. A
- * chat in the compact view is its oldest pending request alone, the Inbox's side panel.
+ * chat in the thread view is drawn alone, under a task page's own header; in the compact view it is
+ * its oldest pending request alone, the Inbox's side panel; in the changes view, its diff panel
+ * alone, a task page's Changes tab.
  */
 type SpinboxLanding =
-  | { readonly to: "chat"; readonly threadId: string; readonly view?: "compact" }
+  | { readonly to: "chat"; readonly threadId: string; readonly view?: SpinboxView }
   | { readonly to: "new" }
   | { readonly to: "here" };
+
+const spinboxViews = ["thread", "compact", "changes"] as const;
+type SpinboxView = (typeof spinboxViews)[number];
+const isSpinboxView = (view: unknown): view is SpinboxView =>
+  spinboxViews.some((known) => known === view);
 
 declare global {
   interface Window {
@@ -202,11 +209,9 @@ function isPageAddress(httpBaseUrl: string): boolean {
 }
 
 /**
- * Each environment saved at a page address (<workspace>.spinbox.invalid) no workspace the page told
- * has; undefined before it told a list. Only the page's own addresses: it can say a workspace of
- * its own is gone, never that an entry it did not make is not wanted.
- * By address, not T3's id: the id is kept in the agent's home, which another workspace may mount, so
- * one saved for a deleted workspace would pass for that one and block its pairing.
+ * Each environment saved at a page address that no workspace the page told has; undefined before it
+ * told a list. By address, not T3's id: the id is kept in the agent's home, which another workspace
+ * may mount, so one saved for a deleted workspace would block that one's pairing.
  */
 function unlistedEnvironmentIds(
   catalog: EnvironmentCatalogState,
@@ -257,7 +262,7 @@ const threadIdPattern = /^[A-Za-z0-9_:-]+$/;
 
 /**
  * readOpening is what the page asked to open: the workspace, and the chat its thread id names, whole
- * or in the compact view, or a new one. undefined where it named no workspace; a landing of
+ * or in one of its views, or a new one. undefined where it named no workspace; a landing of
  * undefined where the thread is no id.
  */
 export function readOpening(
@@ -271,7 +276,7 @@ export function readOpening(
     workspaceId: r.workspaceId,
     landing:
       text(r.thread) && threadIdPattern.test(r.thread)
-        ? { to: "chat", threadId: r.thread, ...(r.view === "compact" ? { view: "compact" } : {}) }
+        ? { to: "chat", threadId: r.thread, ...(isSpinboxView(r.view) ? { view: r.view } : {}) }
         : undefined,
   };
 }
@@ -339,7 +344,7 @@ export function createSpinboxOpener(deps: {
   };
 }
 
-/** Where the router shows a chat landed on: its thread's route, the compact view by its search. */
+/** Where the router shows a chat landed on: its thread's route, a view by its search. */
 export function chatLocation(
   environmentId: EnvironmentId,
   landing: Extract<SpinboxLanding, { to: "chat" }>,
