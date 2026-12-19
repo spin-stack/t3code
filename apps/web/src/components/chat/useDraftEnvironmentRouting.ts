@@ -49,6 +49,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import type { SpinboxNewWorkspace } from "~/spin/newWorkspace";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -69,6 +70,7 @@ interface DraftEnvironmentRoutingInput {
   readonly activeProjectIsScratch: boolean;
   readonly projectGroupingSettings: ReturnType<typeof selectProjectGroupingSettings>;
   readonly sendInFlightRef: { readonly current: boolean };
+  readonly newWorkspace?: SpinboxNewWorkspace;
 }
 
 // Multiple-model selections are kept per route, so a draft moving machine takes them along.
@@ -127,6 +129,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     activeProjectIsScratch,
     projectGroupingSettings,
     sendInFlightRef,
+    newWorkspace,
   } = input;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
@@ -233,6 +236,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
   const refreshBeforeSend = (isGitRepo = true) => {
+    if (newWorkspace?.make) return newWorkspace.make();
     if (!draftId || !draftThread || draftThread.promotedTo) return null;
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;
@@ -369,7 +373,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     readonly environmentId: EnvironmentId;
     readonly scope: string;
   } | null>(null);
-  const isEnvironmentChanging = busyEnvironmentChange?.scope === environmentChangeScope;
+  const isEnvironmentChanging =
+    newWorkspace?.making === true || busyEnvironmentChange?.scope === environmentChangeScope;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the resolved load-balanced environment into the draft store once the async pick settles
   useEffect(() => {
@@ -468,6 +473,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
+    if (newWorkspace?.choose) return newWorkspace.choose();
     if (composerHasAttachments) {
       toastManager.add({
         type: "warning",
@@ -509,7 +515,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         : loadBalancing.failed
           ? gt`Auto balance unavailable`
           : gt`Auto balance`
-    : undefined;
+    : newWorkspace?.label;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;

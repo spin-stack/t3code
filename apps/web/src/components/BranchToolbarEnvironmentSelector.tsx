@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { PlusIcon, ScaleIcon } from "lucide-react";
+import { PlusIcon, SquarePlusIcon } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -140,7 +140,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
       >
         {autoEnvironmentLabel ? (
-          <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
+          <SquarePlusIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
           <EnvironmentMachineIcon
             kind={activeEnvironment?.machine ?? "server"}
@@ -178,7 +178,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               }}
             >
               <span className="inline-flex items-center gap-1.5">
-                <ScaleIcon className="size-3" aria-hidden="true" />
+                <SquarePlusIcon className="size-3" aria-hidden="true" />
                 {autoEnvironmentLabel ?? gt`Auto balance`}
               </span>
             </SelectItem>
