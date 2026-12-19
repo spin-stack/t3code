@@ -7,6 +7,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+import { SpinboxDelete } from "../spin/delete";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { SpinboxOpen, SpinboxPairing } from "../spin/environments";
 
@@ -18,6 +19,7 @@ function ChatRouteLayout() {
   const { environmentId } = useParams({ strict: false }) as { environmentId?: string };
   return (
     <>
+      <SpinboxDelete />
       <SpinboxPairing environmentId={environmentId} />
       <SpinboxOpen />
       {shownTarget?.kind === "server" && !modalOpen ? (
