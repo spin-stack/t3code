@@ -1,0 +1,5 @@
+/* A thread alone (spin/framed.ts) is drawn under the page's own header, which names it. The attribute
+   is one of upstream's theme CSS hooks (THEME_CSS_HOOKS), kept for selectors like this. */
+html[data-spinbox-alone] [data-chat-header] {
+  display: none;
+}
