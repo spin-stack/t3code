@@ -41,15 +41,16 @@ export interface SpinboxEnvironment {
 
 /**
  * Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. A
- * chat in the compact view is its oldest pending request alone, the Inbox's side panel; in the
- * changes view, its diff panel alone, a task page's Changes tab.
+ * chat in the thread view is drawn alone, under a task page's own header; in the compact view it is
+ * its oldest pending request alone, the Inbox's side panel; in the changes view, its diff panel
+ * alone, a task page's Changes tab.
  */
 type SpinboxLanding =
   | { readonly to: "chat"; readonly threadId: string; readonly view?: SpinboxView }
   | { readonly to: "new" }
   | { readonly to: "here" };
 
-const spinboxViews = ["compact", "changes"] as const;
+const spinboxViews = ["thread", "compact", "changes"] as const;
 type SpinboxView = (typeof spinboxViews)[number];
 const isSpinboxView = (view: unknown): view is SpinboxView =>
   spinboxViews.some((known) => known === view);
@@ -208,11 +209,9 @@ function isPageAddress(httpBaseUrl: string): boolean {
 }
 
 /**
- * Each environment saved at a page address (<workspace>.spinbox.invalid) no workspace the page told
- * has; undefined before it told a list. Only the page's own addresses: it can say a workspace of
- * its own is gone, never that an entry it did not make is not wanted.
- * By address, not T3's id: the id is kept in the agent's home, which another workspace may mount, so
- * one saved for a deleted workspace would pass for that one and block its pairing.
+ * Each environment saved at a page address that no workspace the page told has; undefined before it
+ * told a list. By address, not T3's id: the id is kept in the agent's home, which another workspace
+ * may mount, so one saved for a deleted workspace would block that one's pairing.
  */
 function unlistedEnvironmentIds(
   catalog: EnvironmentCatalogState,
