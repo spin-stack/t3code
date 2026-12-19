@@ -21,6 +21,7 @@ import {
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { SHOW_UPDATE_NOTICES } from "~/spin/hidden";
 
 export const providerUpdateCheckFailedAtom = Atom.make(false).pipe(
   Atom.keepAlive,
@@ -150,7 +151,7 @@ export function ProviderUpdatesAction() {
   const { machines, updateAll } = useProviderUpdates();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-  if (machines.length === 0 && !isPending) {
+  if (!SHOW_UPDATE_NOTICES || (machines.length === 0 && !isPending)) {
     return null;
   }
 
