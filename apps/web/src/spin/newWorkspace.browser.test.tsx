@@ -134,7 +134,10 @@ it("a new thread says New workspace, and its message starts it in one Spinbox ma
   await using app = await openNewThread("new-workspace", async () => ({ workspaceId: "w2" }));
 
   await expect.element(place()).toHaveTextContent("New workspace");
-  await expect.element(page.getByText("Current checkout")).not.toBeInTheDocument();
+  // Nor what would act on the workspace it was asked from: its checkout, branch and scripts.
+  for (const other of ["Current checkout", "Select ref", "Add project script"]) {
+    await expect.element(page.getByText(other)).not.toBeInTheDocument();
+  }
   await shot("new-thread");
   await app.send("Make refunds idempotent");
 
