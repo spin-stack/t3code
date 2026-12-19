@@ -2,6 +2,8 @@
 // Spinbox's takes a prompt. The shim keeps each launch the page sends (spin-agent-launch) in
 // window.spinboxLaunches until this client takes it, and says so with "spinbox:launch"; the client
 // answers each by window.spinboxLaunched (spin-agent-launched).
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
 import {
   deriveThreadTitleSeed,
   type StartThreadTurnInput,
@@ -183,7 +185,7 @@ export function createSpinboxLauncher(deps: {
     if (!isText(taskId)) return;
     const answer: SpinboxLaunched =
       launch === undefined
-        ? { taskId, error: "The launch is not one this client reads." }
+        ? { taskId, error: m(msg("The launch is not one this client reads.")) }
         : await launched(launch).catch((error: unknown) => ({
             taskId,
             error: error instanceof Error ? error.message : String(error),
@@ -210,7 +212,7 @@ async function serverConfig(environmentId: EnvironmentId) {
  * Settles once the environment's T3 has granted this client the right to operate its threads or
  * said it does not, or after 30 s: T3's check then says which.
  */
-async function sessionAnswered(environmentId: EnvironmentId) {
+export async function sessionAnswered(environmentId: EnvironmentId) {
   await waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentSession.sessionStateAtom(environmentId),

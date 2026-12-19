@@ -16,6 +16,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -31,6 +32,8 @@ export interface SpinboxEnvironment {
   readonly environmentId: string;
   readonly label: string;
   readonly project?: string;
+  /** The Spinbox project it is a workspace of, by id: what a new one is asked of. */
+  readonly projectId?: string;
   readonly state: SpinboxEnvironmentState;
   readonly why?: string;
   readonly httpBaseUrl: string;
@@ -90,6 +93,7 @@ function readSpinboxEnvironment(e: unknown): SpinboxEnvironment | undefined {
     environmentId: r.environmentId,
     label: r.label,
     ...(text(r.project) ? { project: r.project } : {}),
+    ...(text(r.projectId) ? { projectId: r.projectId } : {}),
     state: r.state as SpinboxEnvironmentState,
     ...(text(r.why) ? { why: r.why } : {}),
     httpBaseUrl: r.httpBaseUrl,
@@ -398,7 +402,8 @@ export function useOpenSpinboxEnvironment() {
         await router.navigate(chatLocation(environmentId, landing));
       } else if (landing.to === "new") {
         const project = await projectAt(environmentId, environment.dir);
-        await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+        const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+        if (opened) chooseWorkspace(opened.draftId, "manual");
       }
     },
   });
