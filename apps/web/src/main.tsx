@@ -2,8 +2,14 @@ import "./i18n/initializeI18n";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-import "@fontsource-variable/inter";
+import "@fontsource/geist/400.css";
+import "@fontsource/geist/500.css";
+import "@fontsource/geist/600.css";
+import "@fontsource/geist-mono/400.css";
+import "@fontsource/geist-mono/500.css";
+import "@fontsource/geist-mono/600.css";
 import "./index.css";
+import "./brand.css";
 
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
