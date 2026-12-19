@@ -36,10 +36,21 @@ export const HIDDEN_PATHS: ReadonlySet<string> = new Set([
   "/guest",
 ]);
 
-/** Whether pathname is a page Spinbox hides, or a page under one. */
+/**
+ * The page that adds an environment by the address and token in its own address. Hidden where Spinbox
+ * frames the client: Spinbox alone says which environments a person has, and pairs each without it.
+ */
+const PAIRING_PATH = "/pair";
+/** Whether Spinbox frames the client. Here, where no module is loaded with it: names.ts has many. */
+export const framed = () =>
+  typeof window !== "undefined" &&
+  typeof (window as { spinboxPair?: unknown }).spinboxPair === "function";
+
+/** Whether pathname is a page Spinbox hides, or a page under one. The router reads no case. */
 export function isHiddenPath(pathname: string): boolean {
-  return [...HIDDEN_PATHS, ...HIDDEN_SETTINGS_PATHS].some(
-    (hidden) => pathname === hidden || pathname.startsWith(`${hidden}/`),
+  const path = pathname.toLowerCase();
+  return [...HIDDEN_PATHS, ...HIDDEN_SETTINGS_PATHS, ...(framed() ? [PAIRING_PATH] : [])].some(
+    (hidden) => path === hidden || path.startsWith(`${hidden}/`),
   );
 }
 
@@ -72,6 +83,21 @@ export function visiblePaletteActions<I extends { readonly value: string }>(
   items: ReadonlyArray<I>,
 ): Array<I> {
   return items.filter((item) => !HIDDEN_PALETTE_ACTIONS.has(item.value));
+}
+
+/** Keyboard commands Spinbox hides: each leads where a hidden page or palette action does. */
+export const HIDDEN_COMMANDS: ReadonlySet<string> = new Set([
+  "usage.open",
+  "theme.select",
+  "themeEditor.toggle",
+  "appearance.cycle",
+]);
+
+/** commands without the hidden ones, whose keys are then nobody's. */
+export function visibleCommands<C extends Readonly<Record<string, unknown>>>(commands: C): C {
+  return Object.fromEntries(
+    Object.entries(commands).filter(([name]) => !HIDDEN_COMMANDS.has(name)),
+  ) as C;
 }
 
 /** T3 Code's own update notices and controls: Spinbox pins the server and the agents' CLIs. */
