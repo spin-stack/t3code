@@ -199,11 +199,9 @@ function isPageAddress(httpBaseUrl: string): boolean {
 }
 
 /**
- * Each environment saved at a page address (<workspace>.spinbox.invalid) no workspace the page told
- * has; undefined before it told a list. Only the page's own addresses: it can say a workspace of
- * its own is gone, never that an entry it did not make is not wanted.
- * By address, not T3's id: the id is kept in the agent's home, which another workspace may mount, so
- * one saved for a deleted workspace would pass for that one and block its pairing.
+ * Each environment saved at a page address that no workspace the page told has; undefined before it
+ * told a list. By address, not T3's id: the id is kept in the agent's home, which another workspace
+ * may mount, so one saved for a deleted workspace would block that one's pairing.
  */
 function unlistedEnvironmentIds(
   catalog: EnvironmentCatalogState,
