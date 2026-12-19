@@ -8,6 +8,8 @@ import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  chatLocation,
+  createSpinboxForgetter,
   createSpinboxOpener,
   pairingInput,
   readOpening,
@@ -74,15 +76,17 @@ describe("what a pairing asks", () => {
   });
 });
 
-// Spinbox wakes a workspace only for a pairing, so opening one is what pairs it: one this client
-// has not, and one it saved whose workspace has gone to sleep since.
+// Spinbox wakes a workspace only for a pairing, and refuses this client's own reconnects to one that
+// does not run, so opening one is what pairs it: one this client has not, and one it saved whose
+// workspace is not ready - asleep, still starting, or failed.
 describe("which environment opening pairs", () => {
   const told = (state: string) => readSpinboxEnvironments([{ ...env, state }])[0]!;
   it.each([
     ["one not saved", "ready", false, true],
     ["one saved and asleep", "asleep", true, true],
     ["one saved and running", "ready", true, false],
-    ["one saved and already waking", "waking", true, false],
+    ["one saved and still starting", "waking", true, true],
+    ["one saved that failed", "failed", true, true],
   ])("%s", (_, state, saved, pairs) => {
     expect(wantsPairing(told(state), saved)).toBe(pairs);
   });
@@ -144,26 +148,125 @@ describe("the environment saved for a workspace", () => {
   });
 });
 
-// What the page asks to open is another origin's word: a workspace, at the chat it names or a new
-// one; a chat that is no address is not landed somewhere else.
+// What this client saved is a pairing with each workspace the page told: once the page tells a list
+// without one, the workspace is gone or no longer the person's, and so is what was saved for it.
+describe("what this client forgets of what it saved", () => {
+  const w1 = "https://w1.spinbox.invalid";
+  const w2 = "https://w2.spinbox.invalid";
+  const savedEach = (...saved: Array<[string, string]>): EnvironmentCatalogState => ({
+    isReady: true,
+    entries: new Map(saved.flatMap(([id, at]) => [...savedAt(id, `${at}/`).entries])),
+  });
+  const listing = (...workspaces: Array<[string, string, string]>) =>
+    workspaces.map(([workspaceId, httpBaseUrl, environmentId]) => ({
+      ...env,
+      workspaceId,
+      environmentId,
+      httpBaseUrl,
+    }));
+  const forgetter = () => {
+    const remove = vi.fn(async (_: EnvironmentId) => {});
+    return { remove, forget: createSpinboxForgetter(remove) };
+  };
+
+  it.each([
+    ["the one of a workspace the page no longer tells", listing(["w2", w2, ""]), ["e1"]],
+    ["every one, once the page tells the person has none", listing(), ["e1", "e2"]],
+    [
+      "the one with a told id at another address: a home another workspace mounts",
+      listing(["w2", w2, ""], ["w3", "https://w3.spinbox.invalid", "e1"]),
+      ["e1"],
+    ],
+    [
+      "none at a told workspace's address, whatever id is told",
+      listing(["w1", w1, "e9"], ["w2", w2, ""]),
+      [],
+    ],
+    ["none before the page has told a list", undefined, []],
+  ])("forgets %s", (_, told, forgotten) => {
+    const { remove, forget } = forgetter();
+    forget(savedEach(["e1", w1], ["e2", w2]), told);
+    expect(remove.mock.calls.map(([id]) => id)).toEqual(forgotten);
+  });
+
+  it("leaves an entry at an address the page does not give, whatever it tells", () => {
+    const { remove, forget } = forgetter();
+    forget(savedEach(["e1", w1], ["e3", "https://saved.example.com"]), listing());
+    expect(remove.mock.calls.map(([id]) => id)).toEqual(["e1"]);
+  });
+
+  it("forgets nothing before it has read what it saved", () => {
+    const { remove, forget } = forgetter();
+    forget({ isReady: false, entries: savedEach(["e1", w1]).entries }, listing());
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("asks once while a removal is out, and again after one that left it saved", async () => {
+    let settle: () => void = () => {};
+    const out = new Promise<void>((resolve) => (settle = resolve));
+    const remove = vi.fn(() => out);
+    const forget = createSpinboxForgetter(remove);
+    const saved = savedEach(["e1", w1]);
+    forget(saved, listing());
+    forget(saved, listing());
+    expect(remove).toHaveBeenCalledTimes(1);
+    settle();
+    await out;
+    forget(saved, listing());
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+});
+
+// What the page asks to open is another origin's word: a workspace, at the chat its thread id names
+// or a new one; a thread that is no id is not landed somewhere else.
 describe("what the page asks to open", () => {
   it.each([
     [
-      "a chat",
-      { workspaceId: "w1", chat: "/e1/t1" },
-      { to: "chat", environmentId: "e1", threadId: "t1" },
+      "a chat, by its thread id",
+      { workspaceId: "w1", thread: "0b33-7b64_ae5d" },
+      { to: "chat", threadId: "0b33-7b64_ae5d" },
+    ],
+    [
+      "a chat's pending request alone, in the compact view",
+      { workspaceId: "w1", thread: "t1", view: "compact" },
+      { to: "chat", threadId: "t1", view: "compact" },
+    ],
+    [
+      "a chat's diff panel alone, in the changes view",
+      { workspaceId: "w1", thread: "t1", view: "changes" },
+      { to: "chat", threadId: "t1", view: "changes" },
+    ],
+    [
+      "a whole chat, in any other view",
+      { workspaceId: "w1", thread: "t1", view: "full" },
+      { to: "chat", threadId: "t1" },
     ],
     ["a new chat, naming none", { workspaceId: "w1" }, { to: "new" }],
-    ["no landing, for a chat that is no address", { workspaceId: "w1", chat: "e1" }, undefined],
+    ["no landing, for a thread that is a path", { workspaceId: "w1", thread: "/e1/t1" }, undefined],
+    ["no landing, for a thread that is empty", { workspaceId: "w1", thread: "" }, undefined],
+    ["no landing, for a thread that is not text", { workspaceId: "w1", thread: 7 }, undefined],
   ])("is %s", (_, told, landing) => {
     expect(readOpening(told)).toEqual({ workspaceId: "w1", landing });
   });
 
   it.each([
-    ["no workspace", { chat: "/e1/t1" }],
+    ["no workspace", { thread: "t1" }],
     ["not an object", "w1"],
   ])("is nothing for %s", (_, told) => {
     expect(readOpening(told)).toBeUndefined();
+  });
+
+  it("lands a chat on its thread's route, the compact view by its search and the whole by none", () => {
+    const environmentId = EnvironmentId.make("e1");
+    const route = { to: "/$environmentId/$threadId", params: { environmentId, threadId: "t1" } };
+    expect(chatLocation(environmentId, { to: "chat", threadId: "t1", view: "compact" })).toEqual({
+      ...route,
+      search: { view: "compact" },
+    });
+    expect(chatLocation(environmentId, { to: "chat", threadId: "t1" })).toEqual({
+      ...route,
+      search: {},
+    });
   });
 });
 
@@ -209,18 +312,42 @@ describe("opening a Spinbox workspace", () => {
     const told = { ...env, workspaceId: "w1", environmentId: "e1", state: "ready" };
     const window = page([told], async (w) => url(w));
     const { open, land } = opener(savedAt("e1", "https://agents.example/"));
-    await open("w1", { to: "chat", environmentId: "e1", threadId: "t1" });
+    await open("w1", { to: "chat", threadId: "t1" });
     expect(window.spinboxPair).not.toHaveBeenCalled();
-    expect(landed(land)).toEqual([["e1", { to: "chat", environmentId: "e1", threadId: "t1" }]]);
+    expect(landed(land)).toEqual([["e1", { to: "chat", threadId: "t1" }]]);
     expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
   });
 
-  it("pairs one saved whose workspace sleeps, which is what wakes it", async () => {
-    const told = { ...env, workspaceId: "w1", environmentId: "e1", state: "asleep" };
+  it("lands on a chat in the environment it paired, which the page need not know", async () => {
+    const window = page([{ ...env, workspaceId: "w1", state: "ready" }], async (w) => url(w));
+    const { open, land } = opener(nothingSaved);
+    await open("w1", { to: "chat", threadId: "t1" });
+    expect(window.spinboxPair).toHaveBeenCalledWith("w1");
+    expect(landed(land)).toEqual([["e1", { to: "chat", threadId: "t1" }]]);
+  });
+
+  it.each([
+    ["sleeps, which is what wakes it", "asleep"],
+    ["is still starting, which the page answers once it runs", "waking"],
+  ])("pairs one saved whose workspace %s", async (_, state) => {
+    const told = { ...env, workspaceId: "w1", environmentId: "e1", state };
     const window = page([told], async (w) => url(w));
-    const { open } = opener(savedAt("e1", "https://agents.example/"));
+    const { open, land } = opener(savedAt("e1", "https://agents.example/"));
     await open("w1", { to: "new" });
     expect(window.spinboxPair).toHaveBeenCalledWith("w1");
+    expect(landed(land)).toEqual([["e1", { to: "new" }]]);
+  });
+
+  it("asks the page for one saved whose workspace failed, and tells it why it did not open", async () => {
+    const told = { ...env, workspaceId: "w1", environmentId: "e1", state: "failed" };
+    const window = page([told], async () => {
+      throw new Error("dev failed: its disk is full.");
+    });
+    const { open, land } = opener(savedAt("e1", "https://agents.example/"));
+    await open("w1", { to: "new" });
+    expect(window.spinboxPair).toHaveBeenCalledWith("w1");
+    expect(land).not.toHaveBeenCalled();
+    expect(window.spinboxOpened.mock.calls).toEqual([["w1", "dev failed: its disk is full."]]);
   });
 
   it("tells the page why it did not open where the page could not pair it", async () => {
@@ -248,14 +375,14 @@ describe("opening a Spinbox workspace", () => {
     const window = page([{ ...env, workspaceId: "w1" }], () => answered);
     const { open, land } = opener(nothingSaved);
     const first = open("w1", { to: "new" });
-    const second = open("w1", { to: "chat", environmentId: "e1", threadId: "t1" });
+    const second = open("w1", { to: "chat", threadId: "t1" });
     const byAddress = open("w1", { to: "here" });
     answer(url("w1"));
     await Promise.all([first, second, byAddress]);
     expect(window.spinboxPair).toHaveBeenCalledTimes(1);
     expect(landed(land)).toEqual([
       ["e1", { to: "new" }],
-      ["e1", { to: "chat", environmentId: "e1", threadId: "t1" }],
+      ["e1", { to: "chat", threadId: "t1" }],
     ]);
     expect(window.spinboxOpened.mock.calls).toEqual([["w1"], ["w1"]]);
   });

@@ -1,6 +1,7 @@
 // The environments are Spinbox's: every workspace of the person's, told by the dashboard framing this
 // client (window.spinboxEnvironments, "spinbox:environments"). None is added by hand: a workspace is
 // paired when it is opened, through window.spinboxPair, which wakes it and answers the pairing URL.
+// One saved for a workspace the page no longer tells is forgotten.
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
@@ -8,7 +9,8 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { useEffect, useSyncExternalStore } from "react";
+import { AsyncResult } from "effect/reactivity";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
@@ -37,11 +39,21 @@ export interface SpinboxEnvironment {
   readonly dir: string;
 }
 
-/** Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. */
+/**
+ * Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. A
+ * chat in the thread view is drawn alone, under a task page's own header; in the compact view it is
+ * its oldest pending request alone, the Inbox's side panel; in the changes view, its diff panel
+ * alone, a task page's Changes tab.
+ */
 type SpinboxLanding =
-  | { readonly to: "chat"; readonly environmentId: string; readonly threadId: string }
+  | { readonly to: "chat"; readonly threadId: string; readonly view?: SpinboxView }
   | { readonly to: "new" }
   | { readonly to: "here" };
+
+const spinboxViews = ["thread", "compact", "changes"] as const;
+type SpinboxView = (typeof spinboxViews)[number];
+const isSpinboxView = (view: unknown): view is SpinboxView =>
+  spinboxViews.some((known) => known === view);
 
 declare global {
   interface Window {
@@ -120,7 +132,7 @@ function subscribe(changed: () => void): () => void {
   window.addEventListener("spinbox:environments", changed);
   return () => window.removeEventListener("spinbox:environments", changed);
 }
-function useSpinboxEnvironments(): SpinboxEnvironment[] {
+export function useSpinboxEnvironments(): SpinboxEnvironment[] {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
@@ -187,20 +199,70 @@ export function savedEnvironmentId(
   return undefined;
 }
 
-/**
- * wantsPairing is whether opening this environment pairs it: one this client has not, or one it
- * has whose workspace sleeps. Spinbox wakes a workspace for a pairing and for nothing else - this
- * client reconnecting to what it saved, on every load and focus, would wake each one it ever
- * opened - so opening a sleeping one is what pairs it again.
- */
-export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: boolean): boolean {
-  if (wanted === undefined) return false;
-  return !saved || wanted.state === "asleep";
+/** Whether an address is one the page gives a workspace: <workspace>.spinbox.invalid. */
+function isPageAddress(httpBaseUrl: string): boolean {
+  try {
+    return new URL(httpBaseUrl).hostname.endsWith(".spinbox.invalid");
+  } catch {
+    return false;
+  }
 }
 
 /**
- * readOpening is what the page asked to open: the workspace, and the chat it named or a new one.
- * undefined where it named no workspace; a landing of undefined where the chat is not an address.
+ * Each environment saved at a page address that no workspace the page told has; undefined before it
+ * told a list. By address, not T3's id: the id is kept in the agent's home, which another workspace
+ * may mount, so one saved for a deleted workspace would block that one's pairing.
+ */
+function unlistedEnvironmentIds(
+  catalog: EnvironmentCatalogState,
+  told: unknown,
+): EnvironmentId[] | undefined {
+  if (!Array.isArray(told)) return undefined;
+  const addresses = readSpinboxEnvironments(told).map((e) => e.httpBaseUrl);
+  const unlisted: EnvironmentId[] = [];
+  for (const [id, entry] of catalog.entries) {
+    const profile = Option.getOrUndefined(entry.profile);
+    const at = profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : undefined;
+    if (at === undefined || !isPageAddress(at)) continue;
+    if (!addresses.some((address) => sameBase(address, at))) unlisted.push(id);
+  }
+  return unlisted;
+}
+
+/**
+ * createSpinboxForgetter forgets for good each environment unlistedEnvironmentIds names, by remove -
+ * the client's own removal, which takes its pairing, credential, what was kept of it and its drafts
+ * with it. One removal per environment at a time; one that failed is asked again on the next change.
+ */
+export function createSpinboxForgetter(remove: (environmentId: EnvironmentId) => Promise<unknown>) {
+  const removing = new Set<EnvironmentId>();
+  return (saved: EnvironmentCatalogState, told: unknown): void => {
+    if (!saved.isReady) return;
+    for (const environmentId of unlistedEnvironmentIds(saved, told) ?? []) {
+      if (removing.has(environmentId)) continue;
+      removing.add(environmentId);
+      void remove(environmentId).finally(() => removing.delete(environmentId));
+    }
+  };
+}
+
+/**
+ * wantsPairing is whether opening this environment pairs it: one this client has not, or one it
+ * has whose workspace is not ready. Spinbox wakes a workspace only for a pairing and refuses this
+ * client's own reconnects while it does not run; the page wakes one asleep, answers one starting
+ * once it runs, and says why one failed.
+ */
+export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: boolean): boolean {
+  if (wanted === undefined) return false;
+  return !saved || wanted.state !== "ready";
+}
+
+const threadIdPattern = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * readOpening is what the page asked to open: the workspace, and the chat its thread id names, whole
+ * or in one of its views, or a new one. undefined where it named no workspace; a landing of
+ * undefined where the thread is no id.
  */
 export function readOpening(
   told: unknown,
@@ -208,11 +270,13 @@ export function readOpening(
   if (typeof told !== "object" || told === null) return undefined;
   const r = told as Record<string, unknown>;
   if (!text(r.workspaceId) || r.workspaceId === "") return undefined;
-  if (r.chat === undefined) return { workspaceId: r.workspaceId, landing: { to: "new" } };
-  const chat = text(r.chat) ? /^\/([^/]+)\/([^/]+)$/.exec(r.chat) : null;
+  if (r.thread === undefined) return { workspaceId: r.workspaceId, landing: { to: "new" } };
   return {
     workspaceId: r.workspaceId,
-    landing: chat ? { to: "chat", environmentId: chat[1]!, threadId: chat[2]! } : undefined,
+    landing:
+      text(r.thread) && threadIdPattern.test(r.thread)
+        ? { to: "chat", threadId: r.thread, ...(isSpinboxView(r.view) ? { view: r.view } : {}) }
+        : undefined,
   };
 }
 
@@ -227,7 +291,7 @@ const opening = new Map<string, Promise<Opened>>();
 
 /**
  * createSpinboxOpener opens Spinbox workspaces: each paired where this client has not saved it or
- * it sleeps, then the landing shown, and the page told how it went (window.spinboxOpened).
+ * it is not ready, then the landing shown, and the page told how it went (window.spinboxOpened).
  */
 export function createSpinboxOpener(deps: {
   /** The saved environments, once this client has read them. */
@@ -279,6 +343,18 @@ export function createSpinboxOpener(deps: {
   };
 }
 
+/** Where the router shows a chat landed on: its thread's route, a view by its search. */
+export function chatLocation(
+  environmentId: EnvironmentId,
+  landing: Extract<SpinboxLanding, { to: "chat" }>,
+) {
+  return {
+    to: "/$environmentId/$threadId",
+    params: { environmentId, threadId: landing.threadId },
+    search: landing.view === undefined ? {} : { view: landing.view },
+  } as const;
+}
+
 /** The T3 project at dir in environment, once that environment's shell has it. */
 export async function projectAt(environmentId: EnvironmentId, dir: string) {
   const find = () =>
@@ -319,10 +395,7 @@ export function useOpenSpinboxEnvironment() {
     },
     land: async ({ environmentId, environment }, landing) => {
       if (landing.to === "chat") {
-        await router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId: landing.environmentId, threadId: landing.threadId },
-        });
+        await router.navigate(chatLocation(environmentId, landing));
       } else if (landing.to === "new") {
         const project = await projectAt(environmentId, environment.dir);
         await handleNewThread(scopeProjectRef(project.environmentId, project.id));
@@ -345,11 +418,22 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   const wanted = environments.find(
     (e) => e.environmentId !== "" && e.environmentId === environmentId,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pairing with another workspace's server, started once while this chat's address names it
+  // The workspace and state it last paired for: every telling renders this again, and a workspace
+  // that failed is still failed once the page refused its pairing.
+  const asked = useRef<string | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pairing with another workspace's server, started once per state it is told in while this chat's address names it
   useEffect(() => {
-    if (!inSpinbox() || !catalog.isReady || !wanted) return;
-    if (!wantsPairing(wanted, savedEnvironmentId(catalog, wanted) !== undefined)) return;
-    void open(wanted.workspaceId, HERE);
+    const pair =
+      inSpinbox() &&
+      catalog.isReady &&
+      wanted !== undefined &&
+      wantsPairing(wanted, savedEnvironmentId(catalog, wanted) !== undefined)
+        ? wanted
+        : undefined;
+    const ask = pair && `${pair.workspaceId} ${pair.state}`;
+    if (ask === asked.current) return;
+    asked.current = ask;
+    if (pair) void open(pair.workspaceId, HERE);
   });
   return null;
 }
@@ -369,7 +453,7 @@ export function SpinboxOpen() {
       const asked = readOpening(told);
       if (asked === undefined) return;
       if (asked.landing === undefined) {
-        window.spinboxOpened?.(asked.workspaceId, "The chat asked for is not a chat's address.");
+        window.spinboxOpened?.(asked.workspaceId, "The chat asked for is not a thread id.");
         return;
       }
       void open(asked.workspaceId, asked.landing);
@@ -379,5 +463,29 @@ export function SpinboxOpen() {
     if (window.spinboxOpening !== undefined) take(window.spinboxOpening);
     return () => window.removeEventListener("spinbox:open", heard);
   }, [open]);
+  return null;
+}
+
+const NOTHING_READ: EnvironmentCatalogState = { isReady: false, entries: new Map() };
+const toldList = () => (typeof window === "undefined" ? undefined : window.spinboxEnvironments);
+
+/**
+ * SpinboxForget forgets each environment saved for a workspace the page no longer tells
+ * (createSpinboxForgetter), from the catalog as saved rather than as the client shows it. It draws
+ * nothing.
+ */
+export function SpinboxForget() {
+  const saved = useAtomValue(environmentCatalog.catalogAtom);
+  const told = useSyncExternalStore(subscribe, toldList, toldList);
+  const removeNow = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const remove = useStableCallback(removeNow);
+  const [forget] = useState(() => createSpinboxForgetter(remove));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes from the client's saved environments what the page framing it no longer lists
+  useEffect(() => {
+    forget(
+      AsyncResult.getOrElse(saved, () => NOTHING_READ),
+      told,
+    );
+  }, [forget, saved, told]);
   return null;
 }
