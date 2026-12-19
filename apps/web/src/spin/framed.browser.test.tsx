@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -61,20 +62,20 @@ function storedTheme(theme: string, mode: string): Disposable {
   };
 }
 
-async function openThread(name: string) {
+async function openThread(name: string, { search = "", width = 1280 } = {}) {
   const thread = threadWithHistory(name, 1);
   const environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1280, 800);
+  await page.viewport(width, 800);
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}${search}`] }),
   );
   await router.load();
   const container = document.createElement("div");
-  container.style.cssText = "height: 800px; width: 1280px;";
+  container.style.cssText = `height: 800px; width: ${width}px;`;
   // AppRoot brings its own router, the app's.
   const screen = await render(<AppRoot router={router} />, { container, router: false });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -91,9 +92,28 @@ const header = () => page.elementLocator(document.querySelector("[data-chat-head
 const rootColor = (name: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim().toUpperCase();
 
-it("framed by Spinbox, the client draws no sidebar and no header of its own", async () => {
+it("framed by Spinbox, the client is whole: its thread list and its header", async () => {
   using _framed = framedBySpinbox();
   await using _app = await openThread("framed-chrome");
+
+  await expect.element(sidebar()).toBeVisible();
+  await expect.element(sidebar().getByText("Thread framed-chrome")).toBeVisible();
+  await expect.element(header()).toBeVisible();
+});
+
+it("framed on a phone, the header opens the thread list", async () => {
+  using _framed = framedBySpinbox();
+  await using _app = await openThread("framed-phone", { width: 390 });
+
+  await expect.element(sidebar()).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect.element(page.getByText("Thread framed-phone").last()).toBeVisible();
+  await shot("framed-phone");
+});
+
+it("framed, a thread asked for alone is drawn without the list and header", async () => {
+  using _framed = framedBySpinbox();
+  await using _app = await openThread("framed-alone", { search: "?view=thread" });
 
   await expect.element(sidebar()).not.toBeInTheDocument();
   await expect.element(header()).not.toBeVisible();
@@ -106,6 +126,21 @@ it("unframed, the client draws its sidebar and header", async () => {
   await expect.element(sidebar()).toBeVisible();
   await expect.element(header()).toBeVisible();
   await shot("unframed");
+});
+
+it("framed, the list is on the page's surface and the open thread on its selected tint", async () => {
+  using _framed = framedBySpinbox();
+  using _told = stubGlobal("spinboxTheme", "light");
+  await using _app = await openThread("framed-list");
+
+  const list = document.querySelector("[data-app-sidebar]")!;
+  const color = (name: string) => getComputedStyle(list).getPropertyValue(name).trim();
+  await vi.waitFor(() => expect(color("--sidebar")).toBe("#FFFFFF"));
+  expect(color("--sidebar-row-active")).toBe("#DDEBF2");
+  window.spinboxTheme = "dark";
+  window.dispatchEvent(new CustomEvent("spinbox:theme", { detail: "dark" }));
+  await vi.waitFor(() => expect(color("--sidebar")).toBe("#121A2E"));
+  expect(color("--sidebar-row-active")).toBe("#153149");
 });
 
 it("framed, the client draws in the page's theme over a palette stored from earlier use", async () => {

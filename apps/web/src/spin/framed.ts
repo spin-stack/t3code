@@ -1,6 +1,6 @@
-// Framed by Spinbox's dashboard, the client is drawn as part of the page: the page draws the thread
-// list and the thread's header (framed.css), and the client draws in the page's theme, which the
-// shim hands over as window.spinboxTheme and a "spinbox:theme" event.
+// Framed by Spinbox's dashboard, the client is drawn as part of the page: in the page's theme, which
+// the shim hands over as window.spinboxTheme and a "spinbox:theme" event, and whole, with its own
+// thread list and header, except where the page asked for a thread in a view of its own.
 import { useLayoutEffect } from "react";
 
 import { setAppearanceMode, setTheme } from "../hooks/useTheme";
@@ -22,23 +22,15 @@ function readSpinboxTheme(told: unknown): SpinboxTheme | undefined {
 
 type Frame = Pick<Window, "spinboxTheme" | "addEventListener" | "removeEventListener">;
 
-/** Marks root as framed and draws each theme the page tells, now and on each change, until undone. */
-export function followSpinbox(
-  frame: Frame,
-  root: Pick<HTMLElement, "dataset">,
-  draw: (theme: SpinboxTheme) => void,
-): () => void {
-  root.dataset.spinboxFramed = "";
+/** Draws each theme the page tells, now and on each change, until undone. */
+export function followSpinbox(frame: Frame, draw: (theme: SpinboxTheme) => void): () => void {
   const told = () => {
     const theme = readSpinboxTheme(frame.spinboxTheme);
     if (theme !== undefined) draw(theme);
   };
   told();
   frame.addEventListener("spinbox:theme", told);
-  return () => {
-    frame.removeEventListener("spinbox:theme", told);
-    delete root.dataset.spinboxFramed;
-  };
+  return () => frame.removeEventListener("spinbox:theme", told);
 }
 
 // The stored preference, not a class: the theme hook re-applies what is stored, and brand.css loses
@@ -48,13 +40,18 @@ function drawIn(theme: SpinboxTheme): void {
   setTheme(theme);
 }
 
-/** Whether the dashboard frames this client: its shim, loaded first, is how the client pairs. */
-export function useSpinboxFrame(): boolean {
+/**
+ * Follows the page framing this client - its shim, loaded first, is how the client pairs - and
+ * answers whether the thread is drawn alone, without the list and header: the page names the view.
+ */
+export function useSpinboxFrame(view: unknown): { readonly alone: boolean } {
   const framed = typeof window.spinboxPair === "function";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps <html>'s framed mark and the shim's theme listener in step with the mounted shell, before its first paint.
-  useLayoutEffect(
-    () => (framed ? followSpinbox(window, document.documentElement, drawIn) : undefined),
-    [framed],
-  );
-  return framed;
+  const alone = framed && view !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the shim's theme from the mounted shell, before its first paint
+  useLayoutEffect(() => (framed ? followSpinbox(window, drawIn) : undefined), [framed]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps <html>'s mark in step with the view, for framed.css
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-spinbox-alone", alone);
+  }, [alone]);
+  return { alone };
 }

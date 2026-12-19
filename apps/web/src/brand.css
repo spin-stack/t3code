@@ -75,6 +75,50 @@ html.dark:root {
 	--terminal-cursor: #27BFE8;
 	--terminal-selection-background: #2C3A55;
 }
+html [data-app-sidebar] {
+	--background: #F1F4F9;
+	--foreground: #111827;
+	--card: #FFFFFF;
+	--card-foreground: #111827;
+	--accent: #E0E6F1;
+	--accent-foreground: #111827;
+	--muted: #E0E6F1;
+	--muted-foreground: #515C72;
+	--border: #C4CCD9;
+	--input: #C4CCD9;
+	--sidebar: #FFFFFF;
+	--sidebar-foreground: #111827;
+	--sidebar-muted-foreground: #515C72;
+	--sidebar-control-surface: #E0E6F1;
+	--sidebar-row-hover: #E0E6F1;
+	--sidebar-row-active: #DDEBF2;
+	--sidebar-row-selected: #DDEBF2;
+	--sidebar-border: #C4CCD9;
+	--sidebar-stage-fade: #FFFFFF;
+	--secondary-label: #515C72;
+}
+html.dark [data-app-sidebar] {
+	--background: #09101F;
+	--foreground: #EAF0F6;
+	--card: #121A2E;
+	--card-foreground: #EAF0F6;
+	--accent: #1B263E;
+	--accent-foreground: #EAF0F6;
+	--muted: #1B263E;
+	--muted-foreground: #9AA7BB;
+	--border: #313E5A;
+	--input: #313E5A;
+	--sidebar: #121A2E;
+	--sidebar-foreground: #EAF0F6;
+	--sidebar-muted-foreground: #9AA7BB;
+	--sidebar-control-surface: #1B263E;
+	--sidebar-row-hover: #1B263E;
+	--sidebar-row-active: #153149;
+	--sidebar-row-selected: #153149;
+	--sidebar-border: #313E5A;
+	--sidebar-stage-fade: #121A2E;
+	--secondary-label: #9AA7BB;
+}
 html:root {
 	--radius: 8px;
 	--control-radius: 6px;

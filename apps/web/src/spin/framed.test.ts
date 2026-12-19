@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads two source files; the unit project empties CSS imports.
+// oxlint-disable effecttsgo/node-builtin-import -- reads two source files; the unit project empties CSS imports
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -11,14 +11,13 @@ const source = (path: string) =>
 
 function framedBy(told: unknown) {
   const frame = Object.assign(new EventTarget(), { spinboxTheme: told });
-  const root = { dataset: {} as DOMStringMap };
   const drawn: SpinboxTheme[] = [];
-  const undo = followSpinbox(frame, root, (theme) => drawn.push(theme));
+  const undo = followSpinbox(frame, (theme) => drawn.push(theme));
   const tell = (theme: unknown) => {
     frame.spinboxTheme = theme;
     frame.dispatchEvent(new CustomEvent("spinbox:theme", { detail: theme }));
   };
-  return { root, drawn, undo, tell };
+  return { drawn, undo, tell };
 }
 
 describe("followSpinbox", () => {
@@ -39,12 +38,10 @@ describe("followSpinbox", () => {
     expect(drawn).toEqual([]);
   });
 
-  it("marks the page framed until undone, and then draws no more", () => {
-    const { root, drawn, undo, tell } = framedBy("light");
-    expect(root.dataset.spinboxFramed).toBe("");
+  it("draws no more once undone", () => {
+    const { drawn, undo, tell } = framedBy("light");
     undo();
     tell("dark");
-    expect(root.dataset.spinboxFramed).toBeUndefined();
     expect(drawn).toEqual(["light"]);
   });
 });
@@ -54,7 +51,7 @@ it("what framed.css hides is still named upstream", () => {
   const chatView = source("../components/ChatView.tsx");
   const hidden = [...source("framed.css").matchAll(/\[(data-[\w-]+)\]/g)]
     .map(([, attribute]) => attribute!)
-    .filter((attribute) => attribute !== "data-spinbox-framed");
+    .filter((attribute) => attribute !== "data-spinbox-alone");
   expect(hidden).not.toEqual([]);
   for (const attribute of hidden) {
     expect(chatView, `ChatView marks nothing ${attribute} any more`).toContain(attribute);

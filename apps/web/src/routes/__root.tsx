@@ -9,6 +9,7 @@ import {
   useLocation,
   useNavigate,
   useRouter,
+  useSearch,
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -181,7 +182,8 @@ function RootRouteBranch() {
   const hostedPromptLinkLanding = useHostedPromptLinkLanding(
     authGateState.status === "hosted-static",
   );
-  const spinboxFramed = useSpinboxFrame();
+  const { view } = useSearch({ strict: false }) as { view?: unknown };
+  const spinboxThread = useSpinboxFrame(view);
 
   if (isShellLessPage(pathname)) return <Outlet />;
 
@@ -226,7 +228,7 @@ function RootRouteBranch() {
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome && !spinboxFramed}>
+      <AppSidebarLayout showSidebar={!isWelcome && !spinboxThread.alone}>
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
