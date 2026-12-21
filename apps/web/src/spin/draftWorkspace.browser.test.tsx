@@ -67,9 +67,14 @@ const workspace = (workspaceId: string, label: string, dir: string) => ({
   dir,
 });
 
-async function openNewThread(name: string, ensure: () => Promise<unknown>) {
+async function openNewThread(
+  name: string,
+  ensure: () => Promise<unknown>,
+  previewed: unknown = { workspaceId: "w1", dir: "/workspace/render" },
+) {
   const launched: OrchestrationV2ThreadLaunchInput[] = [];
-  const ensured = vi.fn((_projectId: string, _fresh?: boolean) => ensure());
+  const ensured = vi.fn((_projectId: string) => ensure());
+  const previews = vi.fn(async (_projectId: string) => previewed);
   const stack = new AsyncDisposableStack();
   stack.use(
     answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input: OrchestrationV2ThreadLaunchInput) =>
@@ -93,6 +98,7 @@ async function openNewThread(name: string, ensure: () => Promise<unknown>) {
   );
   stack.use(stubGlobal("spinboxPair", () => Promise.reject(new Error("no pairing"))));
   stack.use(stubGlobal("spinboxEnsure", ensured));
+  stack.use(stubGlobal("spinboxEnsurePreview", previews));
   stack.use(
     stubGlobal("spinboxEnvironments", [
       workspace("w1", "ledger", "/workspace/render"),
@@ -125,24 +131,44 @@ async function openNewThread(name: string, ensure: () => Promise<unknown>) {
     await userEvent.keyboard(text);
     await userEvent.keyboard("{Enter}");
   };
-  return { launched, ensured, send, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  return { launched, ensured, previews, send, [Symbol.asyncDispose]: () => stack.disposeAsync() };
 }
 
 const place = () => page.getByRole("combobox", { name: "Run on" });
 
-it("a new thread says New workspace, and its message starts it in one Spinbox made", async () => {
-  await using app = await openNewThread("new-workspace", async () => ({ workspaceId: "w2" }));
+it("a new thread names the running workspace Spinbox picks, and its message starts there", async () => {
+  await using app = await openNewThread("running-workspace", async () => ({
+    workspaceId: "w1",
+    dir: "/workspace/render",
+  }));
 
-  await expect.element(place()).toHaveTextContent("New workspace");
-  // Nor what would act on the workspace it was asked from: its checkout, branch and scripts.
+  await expect.element(place()).toHaveTextContent("ledger");
+  expect(app.previews.mock.calls[0]).toEqual(["p1"]);
+  // Nor what would act on a checkout before Spinbox gave it: its branch and scripts.
   for (const other of ["Current checkout", "Select ref", "Add project script"]) {
     await expect.element(page.getByText(other)).not.toBeInTheDocument();
   }
+  await shot("new-thread-running");
+  await app.send("Make refunds idempotent");
+
+  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
+  // The server's rule picks it: the client asks for no workspace apart.
+  expect(app.ensured.mock.calls).toEqual([["p1"]]);
+  expect(app.launched[0]).toMatchObject({
+    projectId: PROJECT_ID,
+    initialMessage: { text: "Make refunds idempotent" },
+  });
+});
+
+it("a new thread says New workspace where Spinbox would make one, and starts in it", async () => {
+  await using app = await openNewThread("new-workspace", async () => ({ workspaceId: "w2" }), {});
+
+  await expect.element(place()).toHaveTextContent("New workspace");
   await shot("new-thread");
   await app.send("Make refunds idempotent");
 
   await vi.waitFor(() => expect(app.launched).toHaveLength(1));
-  expect(app.ensured.mock.calls).toEqual([["p1", true]]);
+  expect(app.ensured.mock.calls).toEqual([["p1"]]);
   expect(app.launched[0]).toMatchObject({
     projectId: NEW_PROJECT,
     initialMessage: { text: "Make refunds idempotent" },
