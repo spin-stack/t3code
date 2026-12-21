@@ -58,7 +58,7 @@ import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
-import { inNewWorkspace } from "~/spin/newThread";
+import { whereSpinboxPicks } from "~/spin/newThread";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -101,7 +101,7 @@ export function useNewThreadHandler() {
 export type NewThreadHandler = ReturnType<typeof createNewThreadHandler>;
 
 export function createNewThreadHandler(router: AnyRouter) {
-  return inNewWorkspace(createThreadHandler(router));
+  return whereSpinboxPicks(createThreadHandler(router));
 }
 
 function createThreadHandler(router: AnyRouter) {
