@@ -140,6 +140,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { pushRefused, toldWorkspace } from "../spin/pushRefused";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -1322,7 +1323,10 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: gt`Action failed`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description:
+            pushRefused(error, toldWorkspace(activeEnvironmentId)) ??
+            thrownErrorMessage(error, m) ??
+            gt`An error occurred.`,
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
         }),
