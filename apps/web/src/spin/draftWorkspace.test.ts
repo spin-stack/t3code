@@ -4,15 +4,20 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftId } from "../composerDraftStore";
 import type { SpinboxEnvironment } from "./environments";
-import { createNewWorkspaces, spinboxProjectAt, startsInNewWorkspace } from "./newWorkspace";
+import {
+  createDraftWorkspaces,
+  previewedWorkspace,
+  spinboxProjectAt,
+  startsWhereSpinboxPicks,
+} from "./draftWorkspace";
 
 const environmentId = EnvironmentId.make("e1");
 const draft = { environmentId, worktreePath: null } as const;
 
 describe("a draft", () => {
-  it("starts in a new workspace, whether or not it says auto", () => {
-    expect(startsInNewWorkspace(draft)).toBe(true);
-    expect(startsInNewWorkspace({ ...draft, environmentSelection: "auto" })).toBe(true);
+  it("starts where Spinbox picks, whether or not it says auto", () => {
+    expect(startsWhereSpinboxPicks(draft)).toBe(true);
+    expect(startsWhereSpinboxPicks({ ...draft, environmentSelection: "auto" })).toBe(true);
   });
 
   it.each([
@@ -21,11 +26,11 @@ describe("a draft", () => {
     ["it joins a group there", { group: { id: "g1" } as never }],
     ["it was sent", { promotedTo: { environmentId, threadId: "t1" } as never }],
   ])("starts where it is when %s", (_, of) => {
-    expect(startsInNewWorkspace({ ...draft, ...of })).toBe(false);
+    expect(startsWhereSpinboxPicks({ ...draft, ...of })).toBe(false);
   });
 });
 
-describe("the project a new workspace is made of", () => {
+describe("the project Spinbox picks a workspace of", () => {
   const told = (of: Partial<SpinboxEnvironment>): SpinboxEnvironment => ({
     workspaceId: "w1",
     environmentId,
@@ -63,7 +68,7 @@ describe("making a draft's workspace", () => {
     const ensure = vi.fn(async (_: string) => "w2");
     const open = vi.fn(async (_: string) => ref);
     open.mockRejectedValueOnce(new Error("not paired"));
-    const make = createNewWorkspaces({ ensure, open });
+    const make = createDraftWorkspaces({ ensure, open });
     await expect(make(draftId, "p1")).rejects.toThrow("not paired");
     await expect(make(draftId, "p1")).resolves.toBe(ref);
     expect(ensure.mock.calls).toEqual([["p1"]]);
@@ -75,10 +80,23 @@ describe("making a draft's workspace", () => {
     const ensure = vi.fn(async (_: string) => "w3");
     ensure.mockRejectedValueOnce(new Error("no access to the project"));
     const open = vi.fn(async (_: string) => ref);
-    const make = createNewWorkspaces({ ensure, open });
+    const make = createDraftWorkspaces({ ensure, open });
     await expect(make(draftId, "p1")).rejects.toThrow("no access to the project");
     expect(open).not.toHaveBeenCalled();
     await make(draftId, "p1");
     expect(ensure).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the workspace a preview names", () => {
+  it("is the one the page answered, or null where Spinbox would make one", () => {
+    expect(previewedWorkspace({ workspaceId: "w1", dir: "/workspace/payments" })).toBe("w1");
+    expect(previewedWorkspace({})).toBe(null);
+  });
+
+  it("is not known from an answer that says neither", () => {
+    for (const told of [undefined, null, "w1", { workspaceId: "" }, { workspaceId: 7 }]) {
+      expect(previewedWorkspace(told)).toBe(undefined);
+    }
   });
 });

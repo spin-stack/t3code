@@ -17,7 +17,8 @@ export interface SpinboxProject {
 declare global {
   interface Window {
     spinboxProjects?: unknown;
-    spinboxEnsure?: (projectId: string, fresh?: boolean) => Promise<unknown>;
+    spinboxEnsure?: (projectId: string) => Promise<unknown>;
+    spinboxEnsurePreview?: (projectId: string) => Promise<unknown>;
   }
 }
 
@@ -64,14 +65,14 @@ export function useSpinboxProjects(): SpinboxProject[] {
 
 /**
  * useStartSpinboxThread opens a new thread on a Spinbox project: its workspace ensured, then opened
- * as any workspace is, with a new chat in its checkout. A workspace apart, whatever the person has
- * of the project.
+ * as any workspace is, with a new chat in its checkout. Spinbox picks it: theirs that runs, where
+ * they have one.
  */
 export function useStartSpinboxThread() {
   const open = useOpenSpinboxEnvironment();
   return async (projectId: string) => {
     if (!window.spinboxEnsure) throw new Error("this client is not framed by Spinbox");
-    const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId, true));
+    const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId));
     await open(workspaceId, { to: "new" });
   };
 }
