@@ -280,6 +280,8 @@ interface ComposerSendInput {
   readonly openUsageLimits: UsageLimitsPanel["open"];
   readonly clearUsageLimitsFor: UsageLimitsPanel["clearFor"];
   readonly needsLoadBalancing: boolean;
+  /** The draft waits for a workspace refreshBeforeSend makes (spin/newWorkspace). */
+  readonly startsNewWorkspace: boolean;
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
   readonly refreshBeforeSend: DraftEnvironmentRouting["refreshBeforeSend"];
   readonly readPendingEnvironmentChange: DraftEnvironmentRouting["readPendingEnvironmentChange"];
@@ -379,6 +381,7 @@ export function useComposerSend(input: ComposerSendInput) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
+    startsNewWorkspace,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -560,6 +563,14 @@ export function useComposerSend(input: ComposerSendInput) {
             (candidate) => candidate.environmentId,
           ),
         }),
+      });
+      return;
+    }
+    if (startsNewWorkspace) {
+      // A send that did not pass refreshBeforeSend, such as one dictated in a draft since left.
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Send again to start this thread in its new workspace")),
       });
       return;
     }
@@ -1981,7 +1992,9 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
-      args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
+      (args[3] && !startsNewWorkspace) ||
+      sendInFlightRef.current ||
+      readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend();
     if (refresh === null) return onSend(...args);
