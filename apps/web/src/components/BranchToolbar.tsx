@@ -14,7 +14,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, SquarePlusIcon } from "lucide-react";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -277,7 +277,7 @@ const RunContextSelector = memo(function RunContextSelector({
       label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
     >
       {autoEnvironmentLabel ? (
-        <SquarePlusIcon
+        <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
         />
@@ -406,7 +406,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     }}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <SquarePlusIcon className="size-3" aria-hidden="true" />
+                      <ScaleIcon className="size-3" aria-hidden="true" />
                       <span className="min-w-0 truncate">
                         {autoEnvironmentLabel ?? gt`Auto balance`}
                       </span>
