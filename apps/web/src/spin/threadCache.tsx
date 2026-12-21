@@ -3,9 +3,11 @@
 import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { useEnvironmentThread } from "../state/threads";
+import { readSpinboxEnvironments } from "./environments";
+import { SpinboxState } from "./stateWords";
 
 /** A chat as kept: its title and the words of its last messages. */
 export interface CachedThread {
@@ -90,12 +92,21 @@ export function SpinboxThreadCacheWriter({ threadRef }: { threadRef: ScopedThrea
   return null;
 }
 
+const toldList = () => (typeof window === "undefined" ? undefined : window.spinboxEnvironments);
+function subscribe(changed: () => void): () => void {
+  window.addEventListener("spinbox:environments", changed);
+  return () => window.removeEventListener("spinbox:environments", changed);
+}
+
 /**
- * SpinboxCachedThread is a chat of a workspace that is waking: as this browser last saw it, read
- * only, until its server answers and the chat itself takes its place.
+ * SpinboxCachedThread is a chat whose workspace's server has not answered: as this browser last saw
+ * it, read only, under the workspace's state as the page tells it, until the chat takes its place.
  */
 export function SpinboxCachedThread({ threadRef }: { threadRef: ScopedThreadRef }) {
   const [cached, setCached] = useState<CachedThread | null | undefined>(undefined);
+  const told = readSpinboxEnvironments(useSyncExternalStore(subscribe, toldList, toldList)).find(
+    (e) => e.environmentId === threadRef.environmentId,
+  );
   const key = keyOf(threadRef);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the kept chat from IndexedDB, outside React, once per chat
   useEffect(() => {
@@ -107,11 +118,11 @@ export function SpinboxCachedThread({ threadRef }: { threadRef: ScopedThreadRef 
   }, [key]);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4 py-4 scrollbar-gutter-both">
-      <p role="status" className="pb-3 text-sm text-muted-foreground">
-        {cached
-          ? "Waking its workspace. This is the chat as you last saw it."
-          : "Waking its workspace."}
-      </p>
+      <div role="status" className="space-y-1 pb-3 text-sm text-muted-foreground">
+        {told ? <SpinboxState state={told.state} /> : null}
+        {told?.why ? <p>{told.why}</p> : null}
+        {cached ? <p>This is the chat as you last saw it.</p> : null}
+      </div>
       {cached ? (
         <article aria-label={cached.title} className="mx-auto w-full max-w-3xl space-y-4">
           <h1 className="text-base font-medium">{cached.title}</h1>
