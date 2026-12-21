@@ -33,6 +33,8 @@ export interface SpinboxEnvironment {
   readonly project?: string;
   readonly state: SpinboxEnvironmentState;
   readonly why?: string;
+  /** What a push of its agent's is refused with, where it may not write on GitHub. */
+  readonly pushRefused?: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   /** Where its agent works: the workspace root of the T3 project made for the workspace. */
@@ -82,6 +84,7 @@ function readSpinboxEnvironment(e: unknown): SpinboxEnvironment | undefined {
     ...(text(r.project) ? { project: r.project } : {}),
     state: r.state as SpinboxEnvironmentState,
     ...(text(r.why) ? { why: r.why } : {}),
+    ...(text(r.pushRefused) ? { pushRefused: r.pushRefused } : {}),
     httpBaseUrl: r.httpBaseUrl,
     wsBaseUrl: r.wsBaseUrl,
     dir: r.dir,
