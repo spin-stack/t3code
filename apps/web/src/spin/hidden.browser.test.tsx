@@ -14,7 +14,6 @@ import { useCommandPaletteStore } from "~/commandPaletteStore";
 import { useThemeEditorStore } from "~/components/settings/themeEditorStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -34,11 +33,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 async function routerAt(address: string) {
   const router = getRouter(createMemoryHistory({ initialEntries: [address] }));
   await router.load();
@@ -57,7 +51,6 @@ async function openApp(name: string) {
   });
   await page.viewport(1280, 800);
   const router = await routerAt(`/${ENVIRONMENT_ID}/${thread.id}`);
-  stack.defer(installCommandPaletteCommands(router));
   stack.use(await render(<AppRoot router={router} />, { router: false })); // AppRoot brings its own
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   return { router, thread, [Symbol.asyncDispose]: () => stack.disposeAsync() };

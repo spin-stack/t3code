@@ -8,9 +8,11 @@ import {
   HIDDEN_COMMANDS,
   HIDDEN_PALETTE_ACTIONS,
   HIDDEN_PATHS,
+  HIDDEN_SETTINGS,
   HIDDEN_SETTINGS_PATHS,
   isHiddenPath,
 } from "./hidden";
+import { searchSettings } from "../components/settings/settingsSearch";
 
 // Upstream's own sources: every file of the web client's but this directory's and the tests.
 function upstreamSources(dir: string): string[] {
@@ -31,6 +33,7 @@ const upstream = upstreamSources(NodePath.join(import.meta.dirname, ".."))
 describe("what Spinbox hides is still upstream's", () => {
   it.each([
     ...HIDDEN_SETTINGS_PATHS,
+    ...HIDDEN_SETTINGS,
     ...HIDDEN_PATHS,
     ...HIDDEN_PALETTE_ACTIONS,
     ...HIDDEN_COMMANDS,
@@ -52,4 +55,10 @@ describe("a hidden page's address", () => {
     "%s is not",
     (path) => expect(isHiddenPath(path)).toBe(false),
   );
+});
+
+it("a search of the settings finds no switch that updates the agents' CLIs", () => {
+  const found = searchSettings("provider").map((item) => item.id);
+  expect(found).toContain("provider-health-check-interval");
+  expect(found).not.toContain("provider-auto-update");
 });
