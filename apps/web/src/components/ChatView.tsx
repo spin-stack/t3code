@@ -283,6 +283,7 @@ import {
 import { useDeadlinePassed, useNowAfterDeadlines } from "../hooks/useDeadline";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useSpinboxDraftWorkspace } from "../spin/draftWorkspace";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
@@ -1528,10 +1529,13 @@ export default function ChatView(props: ChatViewProps) {
     useRightPanelStore.getState().reconcileFileSurfaces(activeThreadRef, activeProject !== null);
   }, [activeEnvironmentBootstrapComplete, activeProject, activeThreadRef]);
 
+  const draftWorkspace = useSpinboxDraftWorkspace(draftId, draftThread);
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
-    activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
+    activeEnvironment !== null &&
+    activeEnvironment.connection.phase !== "connected" &&
+    !draftWorkspace.make;
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -1554,8 +1558,10 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
-  const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  const hasMultipleEnvironments =
+    logicalProjectEnvironments.length > 1 || draftWorkspace.choose !== undefined;
+  const canAutoBalanceEnvironments =
+    hasMultipleEnvironments && !activeProjectIsScratch && draftWorkspace.choose === undefined;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -2291,6 +2297,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch,
     projectGroupingSettings,
     sendInFlightRef,
+    draftWorkspace,
   });
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
@@ -3672,6 +3679,7 @@ export default function ChatView(props: ChatViewProps) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
+    waitsForWorkspace: draftWorkspace.make !== undefined,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -4519,7 +4527,7 @@ export default function ChatView(props: ChatViewProps) {
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
                                       (isEnvironmentChanging
-                                        ? gt`Preparing machine`
+                                        ? (draftWorkspace.label ?? gt`Preparing machine`)
                                         : isRevertingCheckpoint
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
@@ -4658,8 +4666,8 @@ export default function ChatView(props: ChatViewProps) {
                                   projectId={activeThread.projectId}
                                   worktreePath={activeThread.worktreePath}
                                   isServerThread={isServerThread}
-                                  showGitControls={workspaceModesOffered}
-                                  showBranchControls={isGitRepo}
+                                  showGitControls={workspaceModesOffered && !draftWorkspace.make}
+                                  showBranchControls={isGitRepo && !draftWorkspace.make}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
                                   startFromOrigin={startFromOrigin}
@@ -4683,10 +4691,11 @@ export default function ChatView(props: ChatViewProps) {
                                     : {})}
                                   autoEnvironmentLabel={autoEnvironmentLabel}
                                   onAutoEnvironment={
-                                    draftId &&
-                                    !machineLocked &&
-                                    canAutoBalanceEnvironments &&
-                                    loadBalancingSettings.loadBalancingEnabled
+                                    draftWorkspace.choose ||
+                                    (draftId &&
+                                      !machineLocked &&
+                                      canAutoBalanceEnvironments &&
+                                      loadBalancingSettings.loadBalancingEnabled)
                                       ? onAutoEnvironmentStable
                                       : undefined
                                   }
@@ -4767,7 +4776,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={
+                    activeProject && !draftWorkspace.make ? activeProjectScripts : undefined
+                  }
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }
@@ -4781,19 +4792,21 @@ export default function ChatView(props: ChatViewProps) {
                       renderedRightPanelSurface.attachment === undefined
                     )
                   }
-                  gitCwd={gitCwd}
+                  // Until Spinbox picks the thread's workspace, this checkout may not be the thread's.
+                  gitCwd={draftWorkspace.make ? null : gitCwd}
                   workspaceMutationId={workspaceRevision.revision}
                   isGitRepo={isGitRepo}
-                  offersWorkspaceModes={workspaceModesOffered}
+                  offersWorkspaceModes={workspaceModesOffered && !draftWorkspace.make}
                   envLocked={workspaceLocked}
                   machineLocked={machineLocked}
                   availableEnvironments={logicalProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
-                    draftId &&
-                    !machineLocked &&
-                    canAutoBalanceEnvironments &&
-                    loadBalancingSettings.loadBalancingEnabled
+                    draftWorkspace.choose ||
+                    (draftId &&
+                      !machineLocked &&
+                      canAutoBalanceEnvironments &&
+                      loadBalancingSettings.loadBalancingEnabled)
                       ? onAutoEnvironmentStable
                       : undefined
                   }
