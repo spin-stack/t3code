@@ -1150,14 +1150,17 @@ function OpenCommandPaletteDialog(props: {
       });
       // Spinbox's projects, beside the ones T3 has: its workspace ensured, then paired.
       projectItems.push(
-        ...buildSpinboxProjectItems(spinboxProjects, (id) =>
-          startSpinboxThread(id).catch((error: unknown) => {
-            toastManager.add({
-              type: "error",
-              title: "Could not open the project",
-              description: error instanceof Error ? error.message : String(error),
-            });
-          }),
+        ...buildSpinboxProjectItems(
+          spinboxProjects,
+          (id) =>
+            startSpinboxThread(id).catch((error: unknown) => {
+              toastManager.add({
+                type: "error",
+                title: messages(msg("Could not open the project")),
+                description: error instanceof Error ? error.message : String(error),
+              });
+            }),
+          messages,
         ),
       );
       if (scratchTargetEnvironmentId === null) return projectItems;
@@ -2233,7 +2236,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems: visiblePaletteActions(actionItems), recentThreadItems }, messages);
+  const rootGroups = buildRootGroups(
+    { actionItems: visiblePaletteActions(actionItems), recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2276,7 +2282,10 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(visiblePaletteActions(actionItems), deferredQuery),
+              nestedItems: buildNestedSearchItems(
+                visiblePaletteActions(actionItems),
+                deferredQuery,
+              ),
             },
           }
         : {}),

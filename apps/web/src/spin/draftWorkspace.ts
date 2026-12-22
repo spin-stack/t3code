@@ -2,8 +2,7 @@
 // (window.spinboxEnsurePreview), and sending asks for it (window.spinboxEnsure), moves the draft
 // there and sends. A workspace chosen for a thread - in the composer, or by what opened it - is
 // kept: T3's "manual" choice of an environment.
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
@@ -132,6 +131,7 @@ export function useSpinboxDraftWorkspace(
   draftId: DraftId | null,
   draft: DraftSessionState | null,
 ): SpinboxDraftWorkspace {
+  const m = useMessages();
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();

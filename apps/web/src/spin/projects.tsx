@@ -1,7 +1,6 @@
 // Spinbox's projects in "New thread in...": picked, Spinbox ensures its workspace
 // (window.spinboxEnsure), and this client opens that workspace with a new chat in its checkout.
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { type M, msg } from "gt-react";
 import { FolderGit2Icon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
@@ -81,6 +80,7 @@ export function useStartSpinboxThread() {
 export function buildSpinboxProjectItems(
   projects: ReadonlyArray<SpinboxProject>,
   start: (projectId: string) => Promise<void>,
+  m: M,
 ): CommandPaletteActionItem[] {
   return projects.map((p) => ({
     kind: "action",
