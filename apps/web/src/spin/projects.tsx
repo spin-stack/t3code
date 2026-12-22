@@ -1,5 +1,6 @@
 // Spinbox's projects in "New thread in...": picked, Spinbox ensures its workspace
 // (window.spinboxEnsure), and this client opens that workspace with a new chat in its checkout.
+import { type M, msg } from "gt-react";
 import { FolderGit2Icon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
@@ -15,7 +16,8 @@ export interface SpinboxProject {
 declare global {
   interface Window {
     spinboxProjects?: unknown;
-    spinboxEnsure?: (projectId: string, fresh?: boolean) => Promise<unknown>;
+    spinboxEnsure?: (projectId: string) => Promise<unknown>;
+    spinboxEnsurePreview?: (projectId: string) => Promise<unknown>;
   }
 }
 
@@ -62,14 +64,14 @@ export function useSpinboxProjects(): SpinboxProject[] {
 
 /**
  * useStartSpinboxThread opens a new thread on a Spinbox project: its workspace ensured, then opened
- * as any workspace is, with a new chat in its checkout. fresh asks for a workspace apart from the
- * person's others of the project.
+ * as any workspace is, with a new chat in its checkout. Spinbox picks it: theirs that runs, where
+ * they have one.
  */
 export function useStartSpinboxThread() {
   const open = useOpenSpinboxEnvironment();
-  return async (projectId: string, fresh = false) => {
+  return async (projectId: string) => {
     if (!window.spinboxEnsure) throw new Error("this client is not framed by Spinbox");
-    const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId, fresh));
+    const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId));
     await open(workspaceId, { to: "new" });
   };
 }
@@ -78,13 +80,14 @@ export function useStartSpinboxThread() {
 export function buildSpinboxProjectItems(
   projects: ReadonlyArray<SpinboxProject>,
   start: (projectId: string) => Promise<void>,
+  m: M,
 ): CommandPaletteActionItem[] {
   return projects.map((p) => ({
     kind: "action",
     value: `new-thread-in-spinbox:${p.id}`,
     searchTerms: [p.name, "Spinbox"],
     title: p.name,
-    description: "Spinbox project",
+    description: m(msg("Spinbox project")),
     icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
     run: () => start(p.id),
   }));
