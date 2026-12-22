@@ -13,8 +13,6 @@ import { ThreadFindBar } from "~/components/chat/ThreadFindBar";
 import { useCommandPaletteStore } from "~/commandPaletteStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
-import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -61,10 +59,8 @@ async function openThread(name: string) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  // The key commands startAppServices installs.
+  // The keys startAppServices starts; AppRoot installs T3's own commands after them.
   const commands = new DisposableStack();
-  commands.defer(installChatRouteCommands(router));
-  commands.defer(installCommandPaletteCommands(router));
   commands.defer(startSpinboxKeys());
   const container = document.createElement("div");
   container.style.cssText = "height: 800px; width: 1280px;";
