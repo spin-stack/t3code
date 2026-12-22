@@ -54,11 +54,14 @@ export function isHiddenPath(pathname: string): boolean {
   );
 }
 
-/** items without the ones that lead to a hidden page. */
-export function visibleSearchItems<I extends { readonly to: string }>(
+/** Settings Spinbox hides on a page it shows: T3 Code updating the agents' CLIs, which Spinbox pins. */
+export const HIDDEN_SETTINGS: ReadonlySet<string> = new Set(["provider-auto-update"]);
+
+/** items without the hidden settings, and the ones that lead to a hidden page. */
+export function visibleSearchItems<I extends { readonly id: string; readonly to: string }>(
   items: ReadonlyArray<I>,
 ): ReadonlyArray<I> {
-  return items.filter((item) => !isHiddenPath(item.to));
+  return items.filter((item) => !HIDDEN_SETTINGS.has(item.id) && !isHiddenPath(item.to));
 }
 
 /** Command palette actions Spinbox hides: they lead to hidden pages or features. */
