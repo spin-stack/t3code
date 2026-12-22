@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -31,11 +32,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // What the shim defines before the client's scripts run: how it pairs, when framed, and where
 // the page's keys go.
@@ -129,8 +125,8 @@ it("framed, Escape and letters stay T3's while it has a popover or its find bar 
       settled
       focusRequestId={0}
       onQueryChange={noop}
-      onNext={noop}
-      onPrevious={noop}
+      stepRef={noop}
+      onStep={noop}
       onClose={noop}
     />,
   );
