@@ -5,6 +5,7 @@ import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@t3t
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";
 import { useEnvironmentsWithScope } from "../state/session";
+import { spinboxFramed } from "~/spin/names";
 
 export type AddProjectTarget = Pick<EnvironmentOption, "environmentId" | "label" | "machine">;
 
@@ -19,7 +20,8 @@ export function useAddProjectTargets(
 ): readonly AddProjectTarget[] {
   const { environments } = useEnvironments();
   const canClone = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
-  if (!project?.repositoryIdentity?.locator.remoteUrl) return [];
+  // Spinbox: a workspace holds its own project, and a new one is made for it.
+  if (spinboxFramed() || !project?.repositoryIdentity?.locator.remoteUrl) return [];
   const hasProject = new Set([
     project.environmentId,
     ...(projectEnvironments ?? []).map((env) => env.environmentId),
