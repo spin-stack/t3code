@@ -93,6 +93,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
+import { SpinboxWorkspaces } from "../spin/threads";
 
 import {
   isAtomCommandInterrupted,
@@ -4495,6 +4496,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </DndContext>
           ) : null}
         </SidebarGroup>
+        <SpinboxWorkspaces />
       </SidebarContent>
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
