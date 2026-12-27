@@ -16,6 +16,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { visibleNavGroups, visibleSearchItems } from "../../spin/hidden";
 
 export type SettingsPath =
   | "/settings/projects"
@@ -142,7 +143,7 @@ type SettingsNavGroup = {
 };
 
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
-const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = visibleNavGroups([
   {
     heading: msg("Preferences"),
     headingHidden: true,
@@ -180,7 +181,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     headingHidden: true,
     paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
   },
-];
+]);
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
@@ -1941,7 +1942,7 @@ export function searchSettings(
   if (normalizedQuery.length === 0) return [];
   const queryTokens = normalizedQuery.split(" ");
 
-  return settingsForThisPlatform(items)
+  return settingsForThisPlatform(visibleSearchItems(items))
     .flatMap((item, index) => {
       const title = normalizeSearchText(mSource(item.title));
       // The title as displayed, so search also works in the active language.
