@@ -22,6 +22,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SPINBOX_MODEL_KEYS } from "../../spin/providerLogin";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
@@ -130,8 +131,12 @@ export function getProviderStatusMessage(
   ) {
     return status.compatibilityAdvisory.message;
   }
-  if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  // Spinbox: a CLI with no credential is one its team has no model key for; no sign-in adds one.
+  if (SPINBOX_MODEL_KEYS && status.auth.status === "unauthenticated") {
+    return `${providerName} has no model key.`;
+  }
+  if (status.message) return status.message;
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
       msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
@@ -193,7 +198,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  const setup = canManageProviders && !SPINBOX_MODEL_KEYS ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -287,7 +292,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
-                  <T>Open provider setup</T>
+                  {/* oxlint-disable-next-line t3code/no-untranslated-copy -- Spinbox's own copy, in English as its dashboard is */}
+                  {SPINBOX_MODEL_KEYS ? "Add a model key" : <T>Open provider setup</T>}
                 </InlineButton>
               ) : null}
               <Button
