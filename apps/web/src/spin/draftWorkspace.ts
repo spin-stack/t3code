@@ -1,17 +1,13 @@
-// A new thread starts in the workspace Spinbox picks by the server's rule: the draft names it
-// (window.spinboxEnsurePreview), and sending asks for it (window.spinboxEnsure), moves the draft
-// there and sends. A workspace chosen for a thread - in the composer, or by what opened it - is
-// kept: T3's "manual" choice of an environment.
+// A new thread starts in the workspace Spinbox picks: the draft names it (window.spinboxEnsurePreview), and
+// sending asks for it (window.spinboxEnsure), moves the draft there and sends. Beside another thread it has
+// a worktree of its own (window.spinboxThreadBase). A workspace chosen for a thread, in the composer or by
+// what opened it, is kept, and so is its checkout: T3's "manual" choice of an environment.
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
@@ -70,17 +66,17 @@ export function startsWhereSpinboxPicks(draft: Draft): boolean {
  * createDraftWorkspaces has Spinbox pick the workspace a draft is sent to, once per draft: a draft
  * sent again after its workspace did not open opens that one, and has none made a second time.
  */
-export function createDraftWorkspaces(deps: {
+export function createDraftWorkspaces<Place>(deps: {
   readonly ensure: (projectId: string) => Promise<string>;
-  /** Pairs the workspace and answers the T3 project of its checkout. */
-  readonly open: (workspaceId: string) => Promise<ScopedProjectRef>;
+  /** Pairs the workspace and answers where a thread starts there. */
+  readonly open: (workspaceId: string) => Promise<Place>;
 }) {
-  return async (draftId: DraftId, projectId: string): Promise<ScopedProjectRef> => {
+  return async (draftId: DraftId, projectId: string): Promise<Place> => {
     const workspaceId = made.get(draftId) ?? (await deps.ensure(projectId));
     made.set(draftId, workspaceId);
-    const ref = await deps.open(workspaceId);
+    const place = await deps.open(workspaceId);
     made.delete(draftId);
-    return ref;
+    return place;
   };
 }
 // Beside the hook: the layout remounts between two sends of a draft.
@@ -97,6 +93,48 @@ export function previewedWorkspace(told: unknown): string | null | undefined {
   const workspaceId = (told as Record<string, unknown>).workspaceId;
   if (workspaceId === undefined) return null;
   return typeof workspaceId === "string" && workspaceId !== "" ? workspaceId : undefined;
+}
+
+declare global {
+  interface Window {
+    spinboxThreadBase?: (workspaceId: string) => Promise<unknown>;
+  }
+}
+
+/** What a thread's own worktree starts from, null for one in the workspace's checkout, and what its
+ * person is told of that, if anything. */
+interface ThreadBase {
+  readonly base: string | null;
+  readonly amiss: string | null;
+}
+
+/** Longer than Spinbox waits for the workspace, which it then answers without (30 seconds). */
+const basedWithin = 45_000;
+
+/**
+ * threadBase is what the page answers of a new thread in workspaceId. A page that refuses, or never
+ * answers, as one older than this client does not, costs nobody their thread: it starts in the
+ * workspace's checkout, and they are told why.
+ */
+export async function threadBase(workspaceId: string): Promise<ThreadBase> {
+  const ask = window.spinboxThreadBase;
+  if (!ask) return { base: null, amiss: null };
+  const word = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const answer = await Promise.race([
+      ask(workspaceId),
+      new Promise((_, reject) => {
+        late = setTimeout(() => reject(new Error("Spinbox did not answer")), basedWithin);
+      }),
+    ]);
+    const told = (answer ?? {}) as Record<string, unknown>;
+    return { base: word(told.base), amiss: word(told.amiss) };
+  } catch (error) {
+    return { base: null, amiss: `It works in the workspace's own checkout: ${why(error)}.` };
+  } finally {
+    clearTimeout(late);
+  }
 }
 
 export interface SpinboxDraftWorkspace {
@@ -182,12 +220,13 @@ export function useSpinboxDraftWorkspace(
       const opened = await open(workspaceId, { to: "here" });
       if ("error" in opened) throw new Error(opened.error);
       const project = await projectAt(opened.environmentId, opened.environment.dir);
+      const from = await threadBase(workspaceId);
       await sessionAnswered(opened.environmentId);
-      return scopeProjectRef(project.environmentId, project.id);
+      return { projectRef: scopeProjectRef(project.environmentId, project.id), ...from };
     },
   });
   const move = async () => {
-    const projectRef = await draftWorkspace(draftId, projectId);
+    const { projectRef, base, amiss } = await draftWorkspace(draftId, projectId);
     const store = useComposerDraftStore.getState();
     const current = store.getDraftSession(draftId);
     if (!current || current.promotedTo) return false;
@@ -199,12 +238,22 @@ export function useSpinboxDraftWorkspace(
         projectRef,
         environmentSelection: "manual",
         loadBalancedEnvironmentId: null,
-        envMode: "local",
+        envMode: base === null ? "local" : "worktree",
+        // Spinbox fetched it, with credentials this workspace's T3 may not have.
         startFromOrigin: false,
-        branch: null,
+        branch: base,
         worktreePath: null,
       });
     });
+    if (amiss !== null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("What this thread starts from")),
+          description: amiss,
+        }),
+      );
+    }
     if (onScreen()) return true;
     toastManager.add(
       stackedThreadToast({
