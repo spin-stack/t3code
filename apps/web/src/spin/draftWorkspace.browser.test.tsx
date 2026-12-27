@@ -66,6 +66,7 @@ async function openNewThread(
   name: string,
   ensure: () => Promise<unknown>,
   previewed: unknown = { workspaceId: "w1", dir: "/workspace/render" },
+  base: () => Promise<unknown> = async () => ({ base: "", amiss: "" }),
 ) {
   const launched: OrchestrationV2ThreadLaunchInput[] = [];
   const ensured = vi.fn((_projectId: string) => ensure());
@@ -91,9 +92,13 @@ async function openNewThread(
       }),
     ),
   );
+  // What a worktree's send asks: the project sets its worktrees up with no command of its own.
+  stack.use(answerRpc(WS_METHODS.workspaceLayoutCommands, () => Effect.succeed({ commands: [] })));
   stack.use(stubGlobal("spinboxPair", () => Promise.reject(new Error("no pairing"))));
   stack.use(stubGlobal("spinboxEnsure", ensured));
   stack.use(stubGlobal("spinboxEnsurePreview", previews));
+  const bases = vi.fn((_workspaceId: string) => base());
+  stack.use(stubGlobal("spinboxThreadBase", bases));
   stack.use(
     stubGlobal("spinboxEnvironments", [
       workspace("w1", "ledger", "/workspace/render"),
@@ -126,7 +131,14 @@ async function openNewThread(
     await userEvent.keyboard(text);
     await userEvent.keyboard("{Enter}");
   };
-  return { launched, ensured, previews, send, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+  return {
+    launched,
+    ensured,
+    previews,
+    bases,
+    send,
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
 }
 
 const place = () => page.getByRole("combobox", { name: "Run on" });
@@ -169,6 +181,28 @@ it("a new thread says New workspace where Spinbox would make one, and starts in 
     initialMessage: { text: "Make refunds idempotent" },
     workspaceStrategy: { type: "root" },
   });
+  expect(app.bases.mock.calls).toEqual([["w2"]]);
+});
+
+it("a new thread beside another starts in a worktree from what Spinbox answers, and says what is amiss", async () => {
+  await using app = await openNewThread(
+    "beside-another",
+    async () => ({ workspaceId: "w1", dir: "/workspace/render" }),
+    undefined,
+    async () => ({ base: "origin/main", amiss: "main could not be fetched." }),
+  );
+
+  await app.send("Make refunds idempotent");
+
+  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
+  expect(app.bases.mock.calls).toEqual([["w1"]]);
+  expect(app.launched[0]).toMatchObject({
+    projectId: PROJECT_ID,
+    initialMessage: { text: "Make refunds idempotent" },
+    workspaceStrategy: { type: "worktree", baseRef: "origin/main" },
+  });
+  expect(app.launched[0]?.workspaceStrategy).not.toHaveProperty("startFromOrigin", true);
+  await expect.element(page.getByText("main could not be fetched.")).toBeVisible();
 });
 
 it("a thread whose workspace is chosen starts there, and Spinbox makes none", async () => {
@@ -181,7 +215,11 @@ it("a thread whose workspace is chosen starts there, and Spinbox makes none", as
 
   await vi.waitFor(() => expect(app.launched).toHaveLength(1));
   expect(app.ensured).not.toHaveBeenCalled();
-  expect(app.launched[0]?.projectId).toBe(PROJECT_ID);
+  expect(app.bases).not.toHaveBeenCalled();
+  expect(app.launched[0]).toMatchObject({
+    projectId: PROJECT_ID,
+    workspaceStrategy: { type: "root" },
+  });
 });
 
 it("a workspace Spinbox refuses is said, and the message is kept and sent nowhere", async () => {
