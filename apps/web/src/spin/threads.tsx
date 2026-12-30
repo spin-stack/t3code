@@ -1,6 +1,6 @@
 // Chats of workspaces this client has not paired, as Spinbox lists them (window.spinboxEnvironments'
 // threads). Opening one pairs - and so wakes - its workspace (SpinboxPairing).
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { MoonIcon } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "@tanstack/react-router";
