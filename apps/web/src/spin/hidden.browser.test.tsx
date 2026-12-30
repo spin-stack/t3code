@@ -144,7 +144,9 @@ it("neither the sidebar nor the composer's commands lead to a hidden page", asyn
   await using _app = await openApp("hidden-entries");
   const sidebar = page.getByRole("button", { name: "Settings", exact: true });
   await expect.element(sidebar).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Usage", exact: true })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Usage", exact: true }))
+    .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Wrapped 2026" })).not.toBeInTheDocument();
 
   await page.getByTestId("composer-editor").click();
