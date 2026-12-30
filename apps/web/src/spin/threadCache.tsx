@@ -1,6 +1,7 @@
 // The last of each chat this browser saw, kept here (IndexedDB) so a chat of a sleeping workspace
 // reads at once while it wakes. Its words never leave this browser or the workspace.
-import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useEffect, useState } from "react";
