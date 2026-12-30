@@ -2,7 +2,7 @@
 // CLIs' requests: the client offers no sign-in or account setup of its own for a provider, and where
 // it asks for one it sends the person to Spinbox's model keys (window.spinboxModelKeys).
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 
 declare global {
