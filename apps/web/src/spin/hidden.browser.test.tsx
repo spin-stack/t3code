@@ -106,6 +106,7 @@ it("no shortcut of T3's leads to a hidden page or feature", async () => {
 const HIDDEN_NAMES = [
   "Open pull requests",
   "Open usage",
+  "Open Wrapped 2026",
   "Open issues",
   "Change theme",
   "Change appearance",
@@ -120,6 +121,7 @@ it("T3's palette offers no hidden action, whatever is searched for", async () =>
   for (const query of [
     "pull",
     "usage",
+    "review",
     "issues",
     "theme",
     "appearance",
@@ -136,4 +138,17 @@ it("T3's palette offers no hidden action, whatever is searched for", async () =>
       query,
     ).toEqual([]);
   }
+});
+
+it("neither the sidebar nor the composer's commands lead to a hidden page", async () => {
+  await using _app = await openApp("hidden-entries");
+  const sidebar = page.getByRole("button", { name: "Settings", exact: true });
+  await expect.element(sidebar).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Usage", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Wrapped 2026" })).not.toBeInTheDocument();
+
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("/");
+  await expect.element(page.getByText("/model", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("/wrapped", { exact: true })).not.toBeInTheDocument();
 });
