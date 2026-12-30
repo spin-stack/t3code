@@ -277,9 +277,12 @@ export function ThreadRouteView({
     );
   }
 
-  // Spinbox: a chat of a workspace still waking reads from what this browser kept of it.
+  // Spinbox: a chat of a workspace still waking reads from what this browser kept of it, also one
+  // that T3's list leaves out, which T3 opens from its own copy without a word of the workspace.
+  const unlistedCopy =
+    renderState === "ready" && !bootstrapComplete && unlistedThreadRef !== null && !poppedOut;
   const spinboxWaking =
-    view === null &&
+    (view === null || unlistedCopy) &&
     redirect === null &&
     !background &&
     renderState !== "missing" &&
@@ -299,7 +302,7 @@ export function ThreadRouteView({
           )}
         </HiddenThreadContext>
       </BackgroundThreadContext>
-      {serverThreadRef && renderState === "ready" ? (
+      {serverThreadRef && renderState === "ready" && !unlistedCopy ? (
         <SpinboxThreadCacheWriter threadRef={serverThreadRef} />
       ) : null}
       {background ? null : redirect}
