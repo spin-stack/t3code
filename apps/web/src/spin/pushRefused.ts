@@ -2,7 +2,7 @@
 // has no account there - reaches T3 Code's server as a git failure, and the server drops git's
 // remote: line, which said why (spin-stack/spin#3714). Spinbox tells that sentence of each such
 // workspace (pushRefused), and a failed push there says it.
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as Schema from "effect/Schema";
 
 import { environmentCatalog } from "../connection/catalog";

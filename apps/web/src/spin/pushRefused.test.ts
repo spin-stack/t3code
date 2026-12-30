@@ -1,4 +1,4 @@
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { describe, expect, it } from "vite-plus/test";
 
 import { readSpinboxEnvironments } from "./environments";
