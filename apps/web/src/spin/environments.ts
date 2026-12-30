@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { useEffect, useSyncExternalStore } from "react";

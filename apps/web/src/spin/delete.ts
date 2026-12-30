@@ -4,7 +4,7 @@
 // answers each by window.spinboxDeleted (spin-agent-deleted-thread).
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { useStableCallback } from "../hooks/useStableCallback";
