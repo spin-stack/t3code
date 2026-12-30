@@ -21,10 +21,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
+import { withSpinboxTitles } from "../spin/names";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  snapshotAtom: environmentSnapshotAtom,
+  // Spinbox: a workspace's project is titled as Spinbox names it (spin/names).
+  snapshotAtom: withSpinboxTitles(environmentSnapshotAtom, environmentCatalog.catalogValueAtom),
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
