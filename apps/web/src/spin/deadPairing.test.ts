@@ -282,6 +282,68 @@ describe("opening a workspace whose T3 no longer takes the saved pairing", () =>
   });
 });
 
+// The chat on screen has a workspace that went to sleep woken, a few times at most: one that never
+// stays awake is not woken for ever. The person coming to it, or opening it, always wakes it.
+describe("a chat on screen whose workspace sleeps", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const shown: Landing = { to: "shown", environmentId: workspace.environmentId };
+
+  it.effect("has it woken three times by itself, and each time the person asks", () => {
+    const window = framedBy("env-w1", "asleep");
+    const woken = (times: number) =>
+      page(`woken ${times} times`, () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(times);
+        expect(window.spinboxOpened).toHaveBeenCalledTimes(times);
+      });
+    return story(
+      ...paired,
+      opens(shown),
+      woken(1),
+      opens(shown),
+      woken(2),
+      opens(shown),
+      woken(3),
+      opens(shown),
+      opens(shown),
+      ...fiveMinutes,
+      woken(3),
+      opens({ ...shown, came: true }),
+      woken(4),
+      opens(CHAT),
+      woken(5),
+      onlySaved("env-w1"),
+    );
+  });
+});
+
+// A chat's address names an environment. Where this client paired none under that id, the page's word
+// alone says whose it is, and the workspace's server may answer another.
+describe("a chat's address whose environment this client never paired", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect.each([
+    ["stays where it is where the workspace answers another", "env-new", []],
+    ["is the workspace's where it answers that id", "env-w1", ["env-w1"]],
+  ] as const)("%s", ([, answers, landedIn]) => {
+    const window = framedBy("env-w1");
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      Auth.setIdentity(workspace, answers),
+      opens(
+        { to: "shown", environmentId: workspace.environmentId, came: true, told: true },
+        landed,
+      ),
+      page("the page is told it is open", () => {
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
+      }),
+      connected(answers),
+      Story.do("where it landed", () => {
+        expect(landed.map(([id]) => id)).toEqual(landedIn);
+      }),
+    );
+  });
+});
+
 describe("an environment also paired at another address", () => {
   afterEach(() => vi.unstubAllGlobals());
 

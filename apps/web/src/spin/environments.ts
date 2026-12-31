@@ -67,7 +67,14 @@ type SpinboxLanding =
   | { readonly to: "chat"; readonly threadId: string }
   | { readonly to: "new" }
   | { readonly to: "here" }
-  | { readonly to: "shown"; readonly environmentId: EnvironmentId };
+  | {
+      readonly to: "shown";
+      readonly environmentId: EnvironmentId;
+      /** The person has just come to it, rather than been there as its connection was lost. */
+      readonly came?: boolean;
+      /** The page's word alone says whose it is: this client paired nothing under that id. */
+      readonly told?: boolean;
+    };
 
 declare global {
   interface Window {
@@ -339,12 +346,21 @@ const opening = new Map<string, Promise<Opened>>();
 // Each workspace a pairing was asked for, and whose chat has not been seen connected since. Its
 // server refusing that one too is for the chat's own banner to say: the chat asks for no more.
 const unproven = new Set<string>();
-// How many pairings each workspace's chat asked for by itself, its server refusing what was saved,
-// since this client opened. A session ends so once in a long while - it ran out, it was revoked, the
-// home was made again - so three leaves room for each of those, and a server that takes every pairing
-// and then ends it is not asked for ever: the chat's banner says why, and opening it again asks.
-const askedByChat = new Map<string, number>();
+// How many pairings each workspace's chat asked for by itself since this client opened: to replace one
+// its server refused, and to wake it. Three covers a session that ran out, one revoked and a home made
+// again; after that the person opening it asks, or, to wake it, coming to its chat. Counted apart, so
+// a workspace that slept a few times still has a refused pairing replaced.
+const repairedByChat = new Map<string, number>();
+const wokenByChat = new Map<string, number>();
 const MOST_ASKED_BY_CHAT = 3;
+
+/** Whether a workspace's chat has one more pairing to ask for by itself, which it then has asked. */
+function chatAsks(asked: Map<string, number>, workspaceId: string): boolean {
+  const times = asked.get(workspaceId) ?? 0;
+  if (times === MOST_ASKED_BY_CHAT) return false;
+  asked.set(workspaceId, times + 1);
+  return true;
+}
 
 /**
  * createSpinboxOpener opens Spinbox workspaces: each paired where this client has not saved it or
@@ -397,9 +413,13 @@ export function createSpinboxOpener(deps: {
       pairedAt(catalog, environment).some((r) => r.target.environmentId === landing.environmentId)
         ? landing.environmentId
         : savedEnvironmentId(catalog, environment);
-    return saved !== undefined && !wantsPairing(environment, true)
-      ? { environmentId: saved, environment, paired: false }
-      : pair(environment);
+    if (saved !== undefined && !wantsPairing(environment, true)) {
+      return { environmentId: saved, environment, paired: false };
+    }
+    if (landing.to === "shown" && !landing.came && !chatAsks(wokenByChat, workspaceId)) {
+      return { environmentId: saved ?? landing.environmentId, environment, paired: false };
+    }
+    return pair(environment);
   };
   const shared = (workspaceId: string, start: () => Promise<Opened>): Promise<Opened> => {
     const under = opening.get(workspaceId);
@@ -440,7 +460,10 @@ export function createSpinboxOpener(deps: {
     try {
       const opened = await shared(workspaceId, () => savedOrPaired(workspaceId, landing));
       const land = async (at: Opened) => {
-        if (landing.to !== "here") await deps.land(at, landing);
+        if (landing.to === "here") return;
+        // A chat goes with its workspace to a new server's id, but not on the page's word alone.
+        const moves = landing.to === "shown" && landing.environmentId !== at.environmentId;
+        if (!moves || !landing.told) await deps.land(at, landing);
       };
       const landed = land(opened);
       if (opened.paired) {
@@ -469,9 +492,7 @@ export function createSpinboxOpener(deps: {
       // One the person has left by now is not brought back: going there again opens it again.
       if (said !== "refused" || left()) return opened;
       if (landing.to === "shown" && !joined) {
-        const times = askedByChat.get(workspaceId) ?? 0;
-        if (unproven.has(workspaceId) || times === MOST_ASKED_BY_CHAT) return opened;
-        askedByChat.set(workspaceId, times + 1);
+        if (unproven.has(workspaceId) || !chatAsks(repairedByChat, workspaceId)) return opened;
       }
       const again = await shared(workspaceId, () => pair(opened.environment));
       if (again.environmentId === opened.environmentId) await landed.catch(() => land(again));
@@ -590,15 +611,16 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();
-  // The workspace this client paired under that id, or the one told with it where it paired none.
+  // The workspace this client paired under that id. Where it paired none, the one told with it, if
+  // it is one alone: an id two workspaces are told with says neither.
   const shown = environmentId as EnvironmentId | undefined;
-  const wanted =
-    shown &&
-    environments.find((e) =>
-      catalog.entries.has(shown)
-        ? pairedAt(catalog, e).some((route) => route.target.environmentId === shown)
-        : e.environmentId === shown,
-    );
+  const told = shown !== undefined && !catalog.entries.has(shown);
+  const named = environments.filter((e) =>
+    told
+      ? e.environmentId === shown
+      : pairedAt(catalog, e).some((route) => route.target.environmentId === shown),
+  );
+  const wanted = told && named.length > 1 ? undefined : named[0];
   const connected = useAtomValue(
     shown && catalog.entries.has(shown) ? environmentCatalog.stateAtom(shown) : NO_CONNECTION,
     (state) => Option.getOrUndefined(AsyncResult.value(state))?.phase === "connected",
@@ -606,15 +628,21 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   // The workspace and state it last opened for: every telling renders this again, and a workspace
   // that failed is still failed once the page refused its pairing.
   const asked = useRef<string | undefined>(undefined);
+  // The workspace whose chat was last on screen: another one is the person coming to it.
+  const at = useRef<string | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens another workspace's server, once per state it is told in and each time its connection is lost, while this chat's address names it
   useEffect(() => {
     if (!inSpinbox() || !catalog.isReady) return;
     if (wanted && connected) unproven.delete(wanted.workspaceId);
+    const came = wanted?.workspaceId !== at.current;
+    at.current = wanted?.workspaceId;
     const lost = wanted !== undefined && (!connected || wantsPairing(wanted, true));
     const ask = lost ? `${wanted.workspaceId} ${wanted.state}` : undefined;
     if (ask === asked.current) return;
     asked.current = ask;
-    if (lost && shown) void open(wanted.workspaceId, { to: "shown", environmentId: shown });
+    if (lost && shown) {
+      void open(wanted.workspaceId, { to: "shown", environmentId: shown, came, told });
+    }
   });
   return null;
 }

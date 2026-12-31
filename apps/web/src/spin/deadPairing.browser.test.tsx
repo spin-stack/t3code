@@ -312,6 +312,37 @@ it("an opened workspace's older pairings are forgotten there, not at another add
   expect(pair).not.toHaveBeenCalled();
 });
 
+it("a chat on screen wakes its workspace a few times by itself, and each time the person comes to it", async () => {
+  await using app = await openChat("w3");
+  const { opened, workspace, tell, thread, router } = app;
+  for (const [before, state] of ["asleep", "waking", "asleep"].entries()) {
+    tell({ ...workspace, state });
+    await expect.poll(() => opened.mock.calls.length).toBe(before + 1);
+    expect(pair).toHaveBeenCalledTimes(before + 1);
+  }
+  tell({ ...workspace, state: "waking" });
+  await router.navigate({ to: "/" });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).not.toBeInTheDocument();
+  expect(pair).toHaveBeenCalledTimes(3);
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await expect.poll(() => opened.mock.calls.length).toBe(4);
+  expect(pair).toHaveBeenCalledTimes(4);
+});
+
+it("an address of an environment two workspaces are told with opens neither", async () => {
+  await using app = await openChat("w4");
+  const { opened, workspace, tell, thread, router } = app;
+  const copy = { ...workspace, workspaceId: "w4-copy", environmentId: "told-twice" };
+  tell(workspace, copy, { ...copy, workspaceId: "w4-other" });
+  await router.navigate({ to: `/told-twice/${thread.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).not.toBeInTheDocument();
+  expect(pair).not.toHaveBeenCalled();
+  tell(workspace, copy);
+  await router.navigate({ to: `/told-twice/${thread.id}` });
+  await expect.poll(() => opened.mock.calls).toEqual([["w4-copy"]]);
+  expect(pair.mock.calls).toEqual([["w4-copy"]]);
+});
+
 it("a linked environment's chat is read, and never connected to from there", async () => {
   await using app = await openChat("w5");
   for (const search of ["", "?connect=true"]) {
