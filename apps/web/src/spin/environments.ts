@@ -338,6 +338,12 @@ const opening = new Map<string, Promise<Opened>>();
 // Each workspace a pairing was asked for, and whose chat has not been seen connected since. Its
 // server refusing that one too is for the chat's own banner to say: the chat asks for no more.
 const unproven = new Set<string>();
+// How many pairings each workspace's chat asked for by itself, its server refusing what was saved,
+// since this client opened. A session ends so once in a long while - it ran out, it was revoked, the
+// home was made again - so three leaves room for each of those, and a server that takes every pairing
+// and then ends it is not asked for ever: the chat's banner says why, and opening it again asks.
+const askedByChat = new Map<string, number>();
+const MOST_ASKED_BY_CHAT = 3;
 
 /**
  * createSpinboxOpener opens Spinbox workspaces: each paired where this client has not saved it or
@@ -451,9 +457,13 @@ export function createSpinboxOpener(deps: {
       const said = await answer;
       if (said === "taken") void forgetReplaced(opened);
       joined = opening.has(workspaceId);
-      const asksNoMore = landing.to === "shown" && unproven.has(workspaceId) && !joined;
       // One the person has left by now is not brought back: going there again opens it again.
-      if (said !== "refused" || asksNoMore || left()) return opened;
+      if (said !== "refused" || left()) return opened;
+      if (landing.to === "shown" && !joined) {
+        const times = askedByChat.get(workspaceId) ?? 0;
+        if (unproven.has(workspaceId) || times === MOST_ASKED_BY_CHAT) return opened;
+        askedByChat.set(workspaceId, times + 1);
+      }
       const again = await shared(workspaceId, () => pair(opened.environment));
       if (again.environmentId === opened.environmentId) await landed.catch(() => land(again));
       else {

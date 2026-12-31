@@ -84,7 +84,7 @@ const endSession = () => {
   for (const drop of server.drop.splice(0)) drop();
 };
 
-it("a chat on screen has its workspace paired again when the server ends its session, once", async () => {
+it("a chat on screen has its workspace paired again when the server ends its session, a few times at most", async () => {
   await using stack = new AsyncDisposableStack();
   const opened = vi.fn<(workspaceId: string, error?: string) => void>();
   stack.use(stubGlobal("spinboxOpened", opened));
@@ -157,4 +157,31 @@ it("a chat on screen has its workspace paired again when the server ends its ses
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   expect(pair).toHaveBeenCalledTimes(3);
   expect(server.refused).toBe(2);
+
+  // Opening it again is the person's to do, and pairs it again.
+  const openIt = () =>
+    window.dispatchEvent(
+      new CustomEvent("spinbox:open", { detail: { workspaceId: "w1", thread: thread.id } }),
+    );
+  const revoked = page.getByText("This device's access to ledger was revoked").first();
+  server.refusesAll = false;
+  openIt();
+  await expect.poll(() => server.connected).toBe(3);
+  expect(pair).toHaveBeenCalledTimes(4);
+  await expect.element(revoked).not.toBeInTheDocument();
+
+  // The server takes each new pairing and ends its session again. The chat asked twice by itself
+  // above: it asks a third time, and then says why.
+  endSession();
+  await expect.poll(() => server.connected).toBe(4);
+  expect(pair).toHaveBeenCalledTimes(5);
+  await expect.element(revoked).not.toBeInTheDocument();
+  endSession();
+  await expect.element(revoked).toBeVisible();
+  expect(pair).toHaveBeenCalledTimes(5);
+  expect(server.connected).toBe(4);
+
+  openIt();
+  await expect.poll(() => server.connected).toBe(5);
+  expect(pair).toHaveBeenCalledTimes(6);
 });
