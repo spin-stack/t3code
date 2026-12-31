@@ -20,6 +20,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { vi } from "vite-plus/test";
 
 import { setClientTelemetryTier } from "../cloud/publicConfig";
@@ -39,6 +41,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { environmentSession } from "../state/session";
 import { setShown } from "./inFront";
+import { useSettingsEnvironmentId } from "./own";
 
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");
@@ -138,6 +141,23 @@ describe("the key bindings of the tab", () => {
     expect(keys()).toEqual(["sidebar.toggle", "chat.new"]);
     setShown(A);
     expect(keys()).toEqual(["sidebar.toggle", "chat.new"]);
+  });
+});
+
+describe("the environment that settings open at", () => {
+  const Settings = () => useSettingsEnvironmentId(B);
+  const opened = (page: { readonly framed: boolean }) => {
+    open(page, []);
+    setShown(A);
+    return renderToStaticMarkup(createElement(Settings));
+  };
+
+  it("framed, is the one on screen", () => {
+    expect(opened({ framed: true })).toBe(A);
+  });
+
+  it("outside Spinbox, is the local one, whichever is on screen", () => {
+    expect(opened({ framed: false })).toBe(B);
   });
 });
 
