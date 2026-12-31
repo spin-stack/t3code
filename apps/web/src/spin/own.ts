@@ -2,6 +2,10 @@
 // word over its own workspace.
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Atom from "effect/reactivity/Atom";
@@ -38,3 +42,29 @@ export const useSettingsEnvironmentId = (upstream: EnvironmentId | null): Enviro
   const shown = useAtomValue(shownEnvironmentIdAtom);
   return framed() ? (shown ?? null) : upstream;
 };
+
+/** snapshotAtom, where framed each chat is listed, and asks, in its own workspace. */
+export function withOwnParents(
+  snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+) {
+  // One copy for each chat, so that rows keep their identity between snapshots.
+  const copies = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
+  const parentless = (thread: OrchestrationV2ThreadShell) => {
+    let copy = copies.get(thread);
+    if (copy === undefined) {
+      const { delegatedFrom: _, ...own } = thread;
+      copies.set(thread, (copy = own));
+    }
+    return copy;
+  };
+  return Atom.family((environmentId: EnvironmentId) => {
+    const elsewhere = ({ delegatedFrom }: OrchestrationV2ThreadShell) =>
+      delegatedFrom != null && delegatedFrom.environmentId !== environmentId;
+    return Atom.make((get) => {
+      const snapshot = get(snapshotAtom(environmentId));
+      if (!framed() || snapshot === null || !snapshot.threads.some(elsewhere)) return snapshot;
+      const threads = snapshot.threads.map((t) => (elsewhere(t) ? parentless(t) : t));
+      return { ...snapshot, threads };
+    }).pipe(Atom.withLabel(`spinbox-own-parents:${environmentId}`));
+  });
+}
