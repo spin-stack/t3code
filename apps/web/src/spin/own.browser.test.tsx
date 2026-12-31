@@ -297,6 +297,8 @@ it("framed, a chat asks for approval in its own workspace", async () => {
   other.asked.resolve();
   await expect.element(row(`${theirs.title}, Approval, ${OTHER}`)).toBeVisible();
   await expect.element(page.getByText("Approval needed", { exact: true })).toBeVisible();
+  // What the notification calls the chat.
+  await expect.element(page.getByText(`${OTHER} · ${theirs.title}`)).toBeVisible();
   await expect.element(row(`${parent.title}, ${ENVIRONMENT_ID}`)).toBeVisible();
 
   await app.router.navigate({ href: `/${ENVIRONMENT_ID}/${parent.id}` });
