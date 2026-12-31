@@ -150,3 +150,11 @@ it("framed, the key bindings are those of the workspace on screen", async () => 
   await userEvent.keyboard("help");
   await expect.element(composer).toHaveTextContent("help");
 });
+
+it("framed, the settings of one workspace open at the one on screen", async () => {
+  await using app = await openApp(ENVIRONMENT_ID, [threadWithHistory("own-settings", 1)]);
+  await app.router.navigate({ href: "/settings/providers" });
+  await expect
+    .element(page.getByRole("button", { name: `Environment scope: ${ENVIRONMENT_ID}` }))
+    .toBeVisible();
+});
