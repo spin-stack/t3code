@@ -33,6 +33,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { SettingResetButton } from "./settingsLayout";
+import { SHOW_UPDATE_NOTICES } from "../../spin/hidden";
 
 export interface ProjectOverrideControl {
   readonly overridden: boolean;
@@ -72,7 +73,12 @@ export function providerInstanceView(
     tone: providerStatusTone(provider, enabled),
     summary: getProviderInstanceSummary(provider, enabled, resolve),
     versionLabel: installedProviderVersion(provider),
-    version: providerVersionState(provider, { enabled, dispatching: isUpdateDispatching }, resolve),
+    // Spinbox pins the CLIs: a page told of no provider says nothing of its version.
+    version: providerVersionState(
+      SHOW_UPDATE_NOTICES ? provider : undefined,
+      { enabled, dispatching: isUpdateDispatching },
+      resolve,
+    ),
     hasCompatibilityWarning: enabled && hasProviderCompatibilityWarning(provider),
   };
 }

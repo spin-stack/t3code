@@ -300,6 +300,11 @@ import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindin
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import {
+  buildSpinboxProjectItems,
+  useSpinboxProjects,
+  useStartSpinboxThread,
+} from "../spin/projects";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
@@ -313,6 +318,10 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useOpenSpinboxEnvironment, useSpinboxEnvironments } from "~/spin/environments";
+import { visiblePaletteActions } from "~/spin/hidden";
+import { spinboxAddProjectItems } from "~/spin/home";
+import { spinboxFramed } from "~/spin/names";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -1116,6 +1125,11 @@ function OpenCommandPaletteDialog(props: {
     await handleNewThread(scopeProjectRef(project.environmentId, project.id));
   };
 
+  const spinboxProjects = useSpinboxProjects();
+  const startSpinboxThread = useStartSpinboxThread();
+  const spinboxEnvironments = useSpinboxEnvironments();
+  const openSpinbox = useOpenSpinboxEnvironment();
+
   // Pinning from a row keeps rows in place while the palette is open.
   const projectSearchItems = useOrderWhileOpen(
     buildProjectSearchItems(
@@ -1152,6 +1166,21 @@ function OpenCommandPaletteDialog(props: {
           await handleNewThread(scopeProjectRef(project.environmentId, project.id));
         },
       });
+      // Spinbox's projects, beside the ones T3 has: its workspace ensured, then paired.
+      projectItems.push(
+        ...buildSpinboxProjectItems(
+          spinboxProjects,
+          (id) =>
+            startSpinboxThread(id).catch((error: unknown) => {
+              toastManager.add({
+                type: "error",
+                title: messages(msg("Could not open the project")),
+                description: error instanceof Error ? error.message : String(error),
+              });
+            }),
+          messages,
+        ),
+      );
       if (scratchTargetEnvironmentId === null) return projectItems;
 
       const noProjectIndex = newThreadNoProjectIndex(
@@ -1550,6 +1579,13 @@ function OpenCommandPaletteDialog(props: {
   const openAddProjectFlow = () => {
     switch (addProjectEntry.kind) {
       case "connect-environment":
+        if (spinboxFramed()) {
+          pushPaletteView({
+            addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
+            groups: addProjectEntryGroups(),
+          });
+          return;
+        }
         openConnectionSettings();
         return;
       case "choose-environment":
@@ -1569,6 +1605,14 @@ function OpenCommandPaletteDialog(props: {
   const addProjectEntryGroups = (): ReadonlyArray<CommandPaletteGroup> => {
     switch (addProjectEntry.kind) {
       case "connect-environment":
+        if (spinboxFramed()) {
+          const items = spinboxAddProjectItems(
+            spinboxEnvironments,
+            (id) => openSpinbox(id, { to: "new" }),
+            messages,
+          );
+          return [{ value: ADD_PROJECT_ENTRY_GROUP, label: gt`Workspaces`, items }];
+        }
         return [
           {
             value: ADD_PROJECT_ENTRY_GROUP,
@@ -2235,7 +2279,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups(
+    { actionItems: visiblePaletteActions(actionItems), recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2278,7 +2325,10 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(
+                visiblePaletteActions(actionItems),
+                deferredQuery,
+              ),
             },
           }
         : {}),

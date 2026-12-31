@@ -138,6 +138,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SHOW_UPDATE_NOTICES } from "../../spin/hidden";
 
 async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {
   const { question, consequence } = providerInstanceRemovalPrompt(row, await getMessages());
@@ -815,21 +816,23 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       <SettingsSection title={gt`Advanced`}>
-        <SettingsRow
-          {...searchableSetting("provider-auto-update")}
-          settingKeys={["autoUpdateProviders"]}
-          description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
-          control={
-            <Switch
-              checked={settings.autoUpdateProviders}
-              disabled={readOnly || !canManageProviders}
-              onCheckedChange={(checked) =>
-                updateSettings({ autoUpdateProviders: Boolean(checked) })
-              }
-              aria-label={gt`Automatically update provider CLIs`}
-            />
-          }
-        />
+        {SHOW_UPDATE_NOTICES ? (
+          <SettingsRow
+            {...searchableSetting("provider-auto-update")}
+            settingKeys={["autoUpdateProviders"]}
+            description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
+            control={
+              <Switch
+                checked={settings.autoUpdateProviders}
+                disabled={readOnly || !canManageProviders}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoUpdateProviders: Boolean(checked) })
+                }
+                aria-label={gt`Automatically update provider CLIs`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={
