@@ -387,6 +387,42 @@ it("a chat the person comes to has its workspace connected then, not when the cl
   expect(pair).not.toHaveBeenCalled();
 });
 
+it("a chat the client moves to by itself leaves its workspace's next try as it was", async () => {
+  await using app = await openChat("w7");
+  /** Which try in a row the client is at: one it is asked for now is the first again. */
+  const attempt = () =>
+    Option.getOrThrow(
+      AsyncResult.value(appAtomRegistry.get(environmentCatalog.stateAtom(ENVIRONMENT_ID))),
+    ).attempt;
+  server.silent = true;
+  dropSockets();
+  await expect.poll(() => server.failed).toBe(1);
+  const before = attempt();
+  // As it leaves a chat its server's list no longer has.
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.second.id}`, replace: true });
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  expect(attempt()).toBe(before + 1);
+});
+
+it("a failed workspace is asked for once, and each chat of it the person comes to has it connected", async () => {
+  await using app = await openChat("w8");
+  const { opened, router, second, tell, thread, workspace } = app;
+  pair.mockRejectedValueOnce(new Error("It could not start."));
+  tell({ ...workspace, state: "failed" });
+  await expect.poll(() => opened.mock.calls).toEqual([["w8", "It could not start."]]);
+  for (const [before, chat] of [second, thread, second].entries()) {
+    server.silent = true;
+    dropSockets();
+    // After its first failure the client waits two to four seconds.
+    await expect.poll(() => server.failed).toBe(before + 1);
+    server.silent = false;
+    await router.navigate({ to: `/${ENVIRONMENT_ID}/${chat.id}` });
+    await expect.poll(() => server.connected, { timeout: 1_500 }).toBe(before + 2);
+  }
+  expect(pair).toHaveBeenCalledTimes(1);
+  expect(opened).toHaveBeenCalledTimes(1);
+});
+
 /** Opens a chat as openChat does, with a second workspace connected too. */
 async function openChatBesideOther(workspaceId: string) {
   const stack = new AsyncDisposableStack();
