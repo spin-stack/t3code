@@ -19,8 +19,10 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -37,6 +39,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { providersByEnvironmentIgnoringCheckedAtAtom } from "~/state/server";
 import {
   ENVIRONMENT_ID,
   type FakeDriver,
@@ -46,9 +49,11 @@ import {
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 
-/** The other workspace's server: what it binds keys to, its own chat, and when that asks for approval. */
+/** The other workspace's server: what it binds keys to, whether Codex there is signed in with a
+ * ChatGPT plan, its own chat, and when that asks for approval. */
 const other = vi.hoisted(() => ({
   keybindings: [] as KeybindingRule[],
+  chatGptPlan: false,
   chat: undefined as ThreadId | undefined,
   asked: Promise.withResolvers<void>(),
 }));
@@ -112,20 +117,24 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
       });
       if (environmentId !== OTHER) return { ...lease, session: { ...session, client } };
       const keybindings = compileResolvedKeybindingsConfig(other.keybindings);
+      const theirs = (config: ServerConfig): ServerConfig => ({
+        ...config,
+        keybindings,
+        providers: config.providers.map((provider) =>
+          other.chatGptPlan
+            ? { ...provider, auth: { status: "authenticated", subscriptionSharing: true } }
+            : provider,
+        ),
+      });
       return {
         ...lease,
         session: {
           ...session,
           client,
-          initialConfig: Effect.map(session.initialConfig, (config) => ({
-            ...config,
-            keybindings,
-          })),
+          initialConfig: Effect.map(session.initialConfig, theirs),
           subscribeServerConfig: () =>
             Stream.map(session.subscribeServerConfig(), (event) =>
-              event.type === "snapshot"
-                ? { ...event, config: { ...event.config, keybindings } }
-                : event,
+              event.type === "snapshot" ? { ...event, config: theirs(event.config) } : event,
             ),
         },
       };
@@ -216,6 +225,46 @@ it("framed, the settings of one workspace open at the one on screen", async () =
   await expect
     .element(page.getByRole("button", { name: `Environment scope: ${ENVIRONMENT_ID}` }))
     .toBeVisible();
+});
+
+it("framed, a workspace's sign-in is welcomed once, when the person is there", async () => {
+  other.chatGptPlan = true;
+  using _plan = {
+    [Symbol.dispose]: () => {
+      other.chatGptPlan = false;
+      localStorage.removeItem("t3:chatgpt-sharing-welcome:v1");
+    },
+  };
+  const [ours, theirs] = [threadWithHistory("own-plan-a", 1), threadWithHistory("own-plan-b", 1)];
+  await using app = await openApp(ENVIRONMENT_ID, [ours, theirs]);
+  const welcome = page.getByRole("dialog", { name: "Your ChatGPT plan is connected" });
+  const composer = page.getByTestId("composer-editor");
+  await expect
+    .poll(() =>
+      appAtomRegistry
+        .get(providersByEnvironmentIgnoringCheckedAtAtom)
+        .get(OTHER)
+        ?.some(usesChatGptSharing),
+    )
+    .toBe(true);
+
+  await composer.click();
+  await userEvent.keyboard("hello");
+  await expect.element(composer).toHaveTextContent("hello");
+  await expect.element(welcome).not.toBeInTheDocument();
+
+  const open = async (environmentId: EnvironmentId, thread: FakeThread) => {
+    await app.router.navigate({ href: `/${environmentId}/${thread.id}` });
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeInTheDocument();
+  };
+  await open(OTHER, theirs);
+  await expect.element(welcome).toBeVisible();
+  expect(welcome.element().textContent).toContain(OTHER);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect.element(welcome).not.toBeInTheDocument();
+  await open(ENVIRONMENT_ID, ours);
+  await open(OTHER, theirs);
+  await expect.element(welcome).not.toBeInTheDocument();
 });
 
 it("framed, a chat asks for approval in its own workspace", async () => {
