@@ -38,8 +38,10 @@ import {
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 
-/** The workspace's server: whether it takes the session last paired, or any, and what it was asked. */
+/** The workspace's server: whether it answers, whether it takes the session last paired, or any, and what it was asked. */
 const server = vi.hoisted(() => ({
+  silent: false,
+  failed: 0,
   revoked: false,
   refusesAll: false,
   refused: 0,
@@ -83,6 +85,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   });
   const connect: FakeDriver["connect"] = (entry) =>
     Effect.suspend(() => {
+      if (server.silent) {
+        server.failed += 1;
+        return Effect.fail(lost);
+      }
       if (server.revoked || server.refusesAll) {
         server.refused += 1;
         return Effect.fail(refused);
@@ -118,9 +124,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }) };
 });
 
+const dropSockets = () => {
+  for (const drop of server.drop.splice(0)) drop();
+};
 const endSession = () => {
   server.revoked = true;
-  for (const drop of server.drop.splice(0)) drop();
+  dropSockets();
 };
 
 /** The environments as saved: the client shows only those of a workspace the page tells. */
@@ -158,6 +167,8 @@ const save = async (environmentId: string, httpBaseUrl: string) => {
 async function openChat(workspaceId: string) {
   const stack = new AsyncDisposableStack();
   Object.assign(server, {
+    silent: false,
+    failed: 0,
     revoked: false,
     refusesAll: false,
     refused: 0,
@@ -183,7 +194,8 @@ async function openChat(workspaceId: string) {
   };
   tell(workspace);
   const thread = threadWithHistory("dead-pairing", 1);
-  const environment = installFakeEnvironment([thread]);
+  const second = threadWithHistory("dead-pairing-second", 1);
+  const environment = installFakeEnvironment([thread, second]);
   stack.defer(() => environment[Symbol.dispose]());
   stack.defer(async () => {
     for (const id of saved().keys()) {
@@ -229,6 +241,7 @@ async function openChat(workspaceId: string) {
     workspace,
     tell,
     thread,
+    second,
     router,
     openIt,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
@@ -354,4 +367,17 @@ it("a linked environment's chat is read, and never connected to from there", asy
   }
   expect(server.asked).toContain(WS_METHODS.peerLinksSubscribeThread);
   expect(server.asked).not.toContain(WS_METHODS.peerLinksPairClient);
+});
+
+it("a chat the person comes to has its workspace connected then, not when the client would try next", async () => {
+  await using app = await openChat("w6");
+  server.silent = true;
+  dropSockets();
+  // After its second failure the client waits four to eight seconds.
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  server.silent = false;
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.second.id}` });
+  await expect.poll(() => server.connected, { timeout: 2_000 }).toBe(2);
+  await expect.element(page.getByText(`Answer 0 for ${app.second.id}.`)).toBeVisible();
+  expect(pair).not.toHaveBeenCalled();
 });

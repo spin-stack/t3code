@@ -19,6 +19,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import {
@@ -278,6 +279,136 @@ describe("opening a workspace whose T3 no longer takes the saved pairing", () =>
         expect(landed.at(-1)).toEqual(["env-new", "chat"]);
         expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1"]);
       }),
+    );
+  });
+});
+
+// The page carries nothing to a workspace nobody has opened, so each attempt at its connection is given
+// up and the client waits longer after each, up to five minutes. The person opening it waits for none.
+describe("opening a workspace whose connection waits to try again", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const shown: Landing = { to: "shown", environmentId: workspace.environmentId };
+
+  const holds = (httpSilent: boolean) =>
+    Story.do(`the page ${httpSilent ? "holds" : "carries"} what it is asked`, (state) => {
+      state.host(workspace).endpointBehavior().httpSilent = httpSilent;
+    });
+  /** Time passes until the client is at phase, with minutes of its longest waits behind it. */
+  const until = (phase: "connecting" | "backoff") =>
+    Story.do(`until ${phase}`, (state) =>
+      Effect.gen(function* () {
+        const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+        const at = yield* state.currentState(workspace.environmentId);
+        const long = (at?.retryAt ?? 0) - now > 60_000;
+        if (at?.phase === phase && (phase === "connecting" || long)) return true;
+        yield* TestClock.adjust("1 second");
+        return false;
+      }).pipe(Effect.repeat({ until: (there) => there }), Effect.asVoid),
+    );
+  const heldLong = [...paired, holds(true), Client.restart(), ...fiveMinutes, ...fiveMinutes];
+
+  // No time passes between the opening and the connection: the story's clock moves by its steps alone.
+  it.effect.each([
+    ["one of its chats, by the page", CHAT],
+    ["a new chat, by the page or the command palette", { to: "new" }],
+    ["one of its chats, in the client's list or by its link", { ...shown, came: true }],
+    ["it, to send a draft there", { to: "here" }],
+  ] as const)("connects at once for %s", ([, landing]) => {
+    const window = framedBy();
+    return story(
+      ...heldLong,
+      until("backoff"),
+      holds(false),
+      opens(landing),
+      connected("env-w1"),
+      Story.do("with the pairing it had", () => {
+        expect(window.spinboxPair).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  /** Counts what the client asks of the workspace's server from here on, attempt by attempt. */
+  const counted = () => {
+    let asked = () => 0;
+    let before = 0;
+    return {
+      from: Story.do("count its attempts", (state) => {
+        asked = () =>
+          state
+            .host(workspace)
+            .httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
+        before = asked();
+      }),
+      is: (times: number) =>
+        page(`it tried ${times} times`, () => expect(asked() - before).toBe(times)),
+    };
+  };
+
+  // Its requests are given up after 10 seconds, and nothing answered them until then.
+  it.effect("leaves an attempt under way to end, and tries again at once if it is given up", () => {
+    const window = framedBy();
+    const tried = counted();
+    const seconds = (n: number) => Array.from({ length: n }, () => Story.advance("1 second"));
+    return story(
+      ...heldLong,
+      until("connecting"),
+      tried.from,
+      opens(CHAT),
+      page("it is open", () => expect(window.spinboxOpened).toHaveBeenCalled()),
+      Story.settle(),
+      tried.is(0),
+      ...seconds(11),
+      holds(false),
+      ...seconds(4),
+      connected("env-w1"),
+    );
+  });
+
+  it.effect(
+    "does not ask one that refused the pairing again: the page is asked for another",
+    () => {
+      const window = framedBy();
+      const answered = Promise.withResolvers<string>();
+      window.spinboxPair.mockReturnValue(answered.promise);
+      const tried = counted();
+      return story(
+        ...paired,
+        ranOut,
+        Auth.setHostFault(workspace, { tokenExchange: { status: 401 } }),
+        Client.restart(),
+        refused,
+        tried.from,
+        opens(CHAT),
+        page("the page was asked", () => expect(window.spinboxPair).toHaveBeenCalledTimes(1)),
+        Story.settle(),
+        tried.is(0),
+        // Else the next story's opening would wait on this one's.
+      ).pipe(Effect.ensuring(Effect.sync(() => answered.reject(new Error("It could not wake.")))));
+    },
+  );
+
+  it.effect("tries once for each opening, and no sooner for a chat left on screen", () => {
+    framedBy();
+    const landed: Array<[string, Landing["to"]]> = [];
+    const tried = counted();
+    return story(
+      ...heldLong,
+      until("backoff"),
+      holds(false),
+      Story.do("the server cannot be reached", (state) => {
+        state.host(workspace).endpointBehavior().httpNetworkError = true;
+      }),
+      tried.from,
+      opens(shown, landed),
+      page("the chat on screen is looked at", () => expect(landed).toHaveLength(1)),
+      Story.settle(),
+      tried.is(0),
+      opens(CHAT),
+      tried.is(1),
+      Story.settle(),
+      tried.is(1),
+      opens(CHAT),
+      tried.is(2),
     );
   });
 });
