@@ -139,6 +139,7 @@ import {
 } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SHOW_UPDATE_NOTICES } from "../../spin/hidden";
+import { isSpinProvider } from "../../spin/providers";
 
 async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {
   const { question, consequence } = providerInstanceRemovalPrompt(row, await getMessages());
@@ -525,7 +526,9 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
+  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId).filter((row) =>
+    isSpinProvider({ driverKind: row.driver }),
+  );
   // A provider that was asked for but is gone is not swapped for another account.
   const openRow = rows.find(
     (row) => openInstanceId === undefined || row.instanceId === openInstanceId,
