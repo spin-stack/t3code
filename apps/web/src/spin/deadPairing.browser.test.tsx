@@ -12,6 +12,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Option from "effect/Option";
@@ -37,12 +38,13 @@ import {
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 
-/** The workspace's server: whether it takes the session last paired, or any, and its open sockets. */
+/** The workspace's server: whether it takes the session last paired, or any, and what it was asked. */
 const server = vi.hoisted(() => ({
   revoked: false,
   refusesAll: false,
   refused: 0,
   connected: 0,
+  asked: [] as string[],
   drop: [] as Array<() => void>,
 }));
 
@@ -96,6 +98,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         session: {
           ...lease.session,
           closed,
+          client: new Proxy(lease.session.client, {
+            get: (client, method, receiver) => {
+              server.asked.push(String(method));
+              return Reflect.get(client, method, receiver);
+            },
+          }),
           subscribeServerConfig: () =>
             lease.session.subscribeServerConfig().pipe(
               Stream.map((event) => {
@@ -154,7 +162,7 @@ async function openChat(workspaceId: string) {
     refusesAll: false,
     refused: 0,
     connected: 0,
-
+    asked: [],
     drop: [],
   });
   const opened = vi.fn<(workspaceId: string, error?: string) => void>();
@@ -302,4 +310,17 @@ it("an opened workspace's older pairings are forgotten there, not at another add
   expect(addresses("before-with-words")).toEqual([here]);
   expect(addresses(ENVIRONMENT_ID)).toEqual([here]);
   expect(pair).not.toHaveBeenCalled();
+});
+
+it("a linked environment's chat is read, and never connected to from there", async () => {
+  await using app = await openChat("w5");
+  for (const search of ["", "?connect=true"]) {
+    app.router.history.push(`/linked/${ENVIRONMENT_ID}/linked/${app.thread.id}${search}`);
+    await expect.element(page.getByText("Read-only")).toBeVisible();
+    await expect.element(page.getByText("Connect to interact")).not.toBeInTheDocument();
+    app.router.history.push("/");
+    await expect.element(page.getByText("Read-only")).not.toBeInTheDocument();
+  }
+  expect(server.asked).toContain(WS_METHODS.peerLinksSubscribeThread);
+  expect(server.asked).not.toContain(WS_METHODS.peerLinksPairClient);
 });
