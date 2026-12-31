@@ -1,7 +1,9 @@
+import { appendClientAnalyticsParams } from "@t3tools/client-runtime/authorization";
 import {
   BearerConnectionTarget,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ShellSnapshot,
@@ -9,13 +11,18 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 
+import { setClientTelemetryTier } from "../cloud/publicConfig";
 import { environmentCatalog } from "../connection/catalog";
+import { analyticsDevice } from "../connection/platform";
 import { resolveShortcutCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { environmentPresentations } from "../state/presentation";
@@ -216,4 +223,34 @@ describe("a chat that waits for the person", () => {
       listed: ["a/parent"],
     });
   });
+});
+
+describe("the id a connection gives the server for its analytics", () => {
+  const ids = (page: { readonly framed: boolean }) => {
+    open(page, []);
+    vi.stubGlobal("window", { ...window, localStorage: { getItem: () => "device" } });
+    setClientTelemetryTier("full");
+    return Effect.forEach([A, B], (id) => {
+      const url = new URL(`wss://${id}.invalid`);
+      return Effect.map(appendClientAnalyticsParams(url, undefined), () =>
+        url.searchParams.get("clientDevice"),
+      );
+    }).pipe(
+      Effect.provideService(ClientCapabilities.AnalyticsDevice, analyticsDevice),
+      Effect.ensuring(Effect.sync(() => setClientTelemetryTier(null))),
+    );
+  };
+
+  it.effect("framed, is none", () =>
+    Effect.gen(function* () {
+      expect(yield* ids({ framed: true })).toEqual([null, null]);
+    }),
+  );
+
+  it.effect("outside Spinbox, is this device's", () =>
+    Effect.gen(function* () {
+      const device = hashTelemetryId("device");
+      expect(yield* ids({ framed: false })).toEqual([device, device]);
+    }),
+  );
 });
