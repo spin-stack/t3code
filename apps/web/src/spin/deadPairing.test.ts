@@ -202,7 +202,8 @@ const onlySaved = (id: string) =>
   );
 
 /** Why a workspace that answers with the id of another one is not opened. */
-const REFUSED = expect.stringContaining("That address claims to be w2, which is already saved.");
+const REFUSED =
+  "This workspace answers as the same agent environment as another workspace already open in this browser.";
 
 /** The other workspace's server says it is also at this one's address. */
 const reportsAddress = Connection.pushDiscovery(other, {

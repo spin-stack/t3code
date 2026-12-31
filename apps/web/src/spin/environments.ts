@@ -4,6 +4,7 @@
 // saved for a workspace the page no longer tells, or for a server it no longer has, is forgotten.
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type ConnectionAttemptError,
   type ConnectionRoute,
   connectionRouteId,
   connectionRoutes,
@@ -375,8 +376,16 @@ export function createSpinboxOpener(deps: {
     unproven.add(environment.workspaceId);
     const pairingUrl = await window.spinboxPair(environment.workspaceId);
     // Without the id the page told, which can be old, or another workspace's. T3 goes by the one the
-    // server answers, and refuses one saved at another address before it spends the code.
-    return { environmentId: await deps.connect({ pairingUrl }), environment, paired: true };
+    // server answers, and refuses one saved at another address before it spends the code. Its words
+    // for that lead to a settings page Spinbox hides.
+    const environmentId = await deps.connect({ pairingUrl }).catch((error: unknown) => {
+      throw (error as ConnectionAttemptError | null)?.failureCause === "environment_saved_elsewhere"
+        ? new Error(
+            "This workspace answers as the same agent environment as another workspace already open in this browser.",
+          )
+        : error;
+    });
+    return { environmentId, environment, paired: true };
   };
   const savedOrPaired = async (workspaceId: string, landing: SpinboxLanding): Promise<Opened> => {
     const environment = await toldEnvironment(workspaceId);
