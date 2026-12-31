@@ -33,6 +33,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { forgetClientId } from "../lib/backgroundActivityReporter";
 import { useInFront } from "./inFront";
 import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -258,7 +259,8 @@ function unlistedEnvironmentIds(
 /**
  * createSpinboxForgetter forgets for good each environment unlistedEnvironmentIds names, by remove -
  * the client's own removal, which takes its pairing, credential, what was kept of it and its drafts
- * with it. One removal per environment at a time; one that failed is asked again on the next change.
+ * with it, and by forgetClientId. One removal per environment at a time; one that failed is asked
+ * again on the next change.
  */
 export function createSpinboxForgetter(remove: (environmentId: EnvironmentId) => Promise<unknown>) {
   const removing = new Set<EnvironmentId>();
@@ -267,7 +269,10 @@ export function createSpinboxForgetter(remove: (environmentId: EnvironmentId) =>
     for (const environmentId of unlistedEnvironmentIds(saved, told) ?? []) {
       if (removing.has(environmentId)) continue;
       removing.add(environmentId);
-      void remove(environmentId).finally(() => removing.delete(environmentId));
+      void remove(environmentId).finally(() => {
+        removing.delete(environmentId);
+        forgetClientId(environmentId);
+      });
     }
   };
 }

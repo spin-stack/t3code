@@ -3,7 +3,7 @@ import type { ServerSetTelemetryTierInput, ServerTelemetryStatus } from "@t3tool
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createTelemetryFleet,
@@ -150,6 +150,21 @@ describe("planTelemetrySync", () => {
     expect(plan.local).toBeUndefined();
     // A tie and a host that never chose both go to the more private tier.
     expect(names(plan.writes)).toEqual(["mini", "fresh"]);
+  });
+
+  it("framed by Spinbox, spreads this device's choice, and each workspace keeps its own", () => {
+    vi.stubGlobal("window", { spinboxPair: async () => "" });
+    const hosts = [
+      host("one", "off", { updatedAt: MAY }),
+      host("another", "full", { updatedAt: MARCH }),
+    ];
+    expect(planTelemetrySync({ tier: "full", updatedAt: APRIL }, hosts)).toEqual({
+      local: undefined,
+      writes: [],
+    });
+    const plan = planTelemetrySync({ tier: "minimal", updatedAt: APRIL }, hosts);
+    expect(names(plan.writes)).toEqual(["another"]);
+    vi.unstubAllGlobals();
   });
 
   it("does not spread a default that nobody chose", () => {

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { framed } from "../spin/hidden";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
@@ -121,6 +122,8 @@ let pendingSidebarRowLayoutSetAt = "";
  * from every connected server, so hosted web, which has no local environment, adopts it too.
  */
 function adoptAgentSidebarRowLayout(): void {
+  // Spinbox: the sidebar is of all the workspaces, and keeps the layout the person set.
+  if (framed()) return;
   const newest = newestAgentSidebarRowLayout(
     appAtomRegistry.get(environmentServerConfigsAtom).values(),
     getClientSettings().sidebarRowLayoutSetAt,
