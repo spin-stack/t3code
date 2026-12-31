@@ -448,6 +448,10 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Routes whose host refused a token in a socket's headers and took it for a ticket: something on
+  // the way drops the headers, so each later socket opens with a ticket.
+  const routesWithoutHeaders = new Set<string>();
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -465,25 +469,56 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const routeId = connectionRouteId(route.target);
+        let prepared = yield* resolver.prepare(routeEntry(entry, route), {
+          withTicket: routesWithoutHeaders.has(routeId),
+        });
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
+        const openSession = Effect.fnUntraced(function* (prepared: PreparedConnection) {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
           yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
           yield* opened.ready;
           return opened;
-        }).pipe(
+        });
+        const headersScope = yield* Scope.fork(yield* Effect.scope);
+        const session = yield* openSession(prepared).pipe(
+          Scope.provide(headersScope),
+          Effect.onError((cause) => Scope.close(headersScope, Exit.failCause(cause))),
           Effect.catchIf(
             (error) =>
-              directBearerToken !== undefined &&
+              prepared.socketHeaders !== undefined &&
               error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
+              error.reason === "transport" &&
+              (directBearerToken !== undefined ||
+                error.httpStatus === 401 ||
+                error.httpStatus === 403),
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              directBearerToken === undefined
+                ? // The upgrade's refusal does not say why. A ticket's does, and renews the token
+                  // where that is what it takes.
+                  Effect.gen(function* () {
+                    const refused = prepared.httpAuthorization;
+                    prepared = yield* resolver.prepare(routeEntry(entry, route), {
+                      withTicket: true,
+                    });
+                    if (
+                      refused?._tag === "Dpop" &&
+                      prepared.httpAuthorization?._tag === "Dpop" &&
+                      prepared.httpAuthorization.accessToken === refused.accessToken
+                    ) {
+                      routesWithoutHeaders.add(routeId);
+                      yield* Effect.logWarning(
+                        "The host refused a token in the socket's headers that it takes for a ticket. This connection opens with tickets from now on.",
+                        { environmentId: prepared.environmentId },
+                      );
+                    }
+                    return yield* openSession(prepared);
+                  })
+                : probeDirectBearerHandshakeFailure(prepared, directBearerToken, transportError),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
@@ -517,7 +552,7 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      resolver.prepare(routeEntry(entry, route), { withTicket: true }),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });
