@@ -8,13 +8,15 @@ import {
   connectionRoutes,
   routeHttpBaseUrl,
 } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -27,19 +29,24 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
+import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
+  PROJECT_ID,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 
-/** The workspace's server: whether it takes the session last paired, or any, and what it was asked. */
+/** The workspace's server: whether it answers, whether it takes the session last paired, or any, and what it was asked. */
 const server = vi.hoisted(() => ({
+  silent: false,
+  failed: 0,
   revoked: false,
   refusesAll: false,
   refused: 0,
@@ -83,6 +90,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   });
   const connect: FakeDriver["connect"] = (entry) =>
     Effect.suspend(() => {
+      if (server.silent) {
+        server.failed += 1;
+        return Effect.fail(lost);
+      }
       if (server.revoked || server.refusesAll) {
         server.refused += 1;
         return Effect.fail(refused);
@@ -118,9 +129,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }) };
 });
 
+const dropSockets = () => {
+  for (const drop of server.drop.splice(0)) drop();
+};
 const endSession = () => {
   server.revoked = true;
-  for (const drop of server.drop.splice(0)) drop();
+  dropSockets();
 };
 
 /** The environments as saved: the client shows only those of a workspace the page tells. */
@@ -158,6 +172,8 @@ const save = async (environmentId: string, httpBaseUrl: string) => {
 async function openChat(workspaceId: string) {
   const stack = new AsyncDisposableStack();
   Object.assign(server, {
+    silent: false,
+    failed: 0,
     revoked: false,
     refusesAll: false,
     refused: 0,
@@ -183,7 +199,8 @@ async function openChat(workspaceId: string) {
   };
   tell(workspace);
   const thread = threadWithHistory("dead-pairing", 1);
-  const environment = installFakeEnvironment([thread]);
+  const second = threadWithHistory("dead-pairing-second", 1);
+  const environment = installFakeEnvironment([thread, second]);
   stack.defer(() => environment[Symbol.dispose]());
   stack.defer(async () => {
     for (const id of saved().keys()) {
@@ -229,6 +246,7 @@ async function openChat(workspaceId: string) {
     workspace,
     tell,
     thread,
+    second,
     router,
     openIt,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
@@ -354,4 +372,144 @@ it("a linked environment's chat is read, and never connected to from there", asy
   }
   expect(server.asked).toContain(WS_METHODS.peerLinksSubscribeThread);
   expect(server.asked).not.toContain(WS_METHODS.peerLinksPairClient);
+});
+
+it("a chat the person comes to has its workspace connected then, not when the client would try next", async () => {
+  await using app = await openChat("w6");
+  server.silent = true;
+  dropSockets();
+  // After its second failure the client waits four to eight seconds.
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  server.silent = false;
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.second.id}` });
+  await expect.poll(() => server.connected, { timeout: 2_000 }).toBe(2);
+  await expect.element(page.getByText(`Answer 0 for ${app.second.id}.`)).toBeVisible();
+  expect(pair).not.toHaveBeenCalled();
+});
+
+it("a chat the client moves to by itself leaves its workspace's next try as it was", async () => {
+  await using app = await openChat("w7");
+  /** Which try in a row the client is at: one it is asked for now is the first again. */
+  const attempt = () =>
+    Option.getOrThrow(
+      AsyncResult.value(appAtomRegistry.get(environmentCatalog.stateAtom(ENVIRONMENT_ID))),
+    ).attempt;
+  server.silent = true;
+  dropSockets();
+  await expect.poll(() => server.failed).toBe(1);
+  const before = attempt();
+  // As it leaves a chat its server's list no longer has.
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.second.id}`, replace: true });
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  expect(attempt()).toBe(before + 1);
+});
+
+it("a failed workspace is asked for once, and each chat of it the person comes to has it connected", async () => {
+  await using app = await openChat("w8");
+  const { opened, router, second, tell, thread, workspace } = app;
+  pair.mockRejectedValueOnce(new Error("It could not start."));
+  tell({ ...workspace, state: "failed" });
+  await expect.poll(() => opened.mock.calls).toEqual([["w8", "It could not start."]]);
+  for (const [before, chat] of [second, thread, second].entries()) {
+    server.silent = true;
+    dropSockets();
+    // After its first failure the client waits two to four seconds.
+    await expect.poll(() => server.failed).toBe(before + 1);
+    server.silent = false;
+    await router.navigate({ to: `/${ENVIRONMENT_ID}/${chat.id}` });
+    await expect.poll(() => server.connected, { timeout: 1_500 }).toBe(before + 2);
+  }
+  expect(pair).toHaveBeenCalledTimes(1);
+  expect(opened).toHaveBeenCalledTimes(1);
+});
+
+/** Opens a chat as openChat does, with a second workspace connected too. */
+async function openChatBesideOther(workspaceId: string) {
+  const stack = new AsyncDisposableStack();
+  const said = new Map<EnvironmentId, ClientActivityReportInput>();
+  stack.use(
+    answerRpc(
+      WS_METHODS.serverReportClientActivity,
+      (report: ClientActivityReportInput, environmentId) =>
+        Effect.sync(() => void said.set(environmentId, report)),
+    ),
+  );
+  const app = stack.use(await openChat(workspaceId));
+  const other = EnvironmentId.make("other");
+  const elsewhere = "https://other.example";
+  app.tell(app.workspace, {
+    ...app.workspace,
+    workspaceId: `${workspaceId}-other`,
+    environmentId: other,
+    httpBaseUrl: elsewhere,
+  });
+  await save(other, elsewhere);
+  await expect.poll(() => said.size).toBe(2);
+  return {
+    ...app,
+    other,
+    /** The environments last told that the client is in front. */
+    told: () =>
+      [...said].flatMap(([environmentId, { visible, focused, appState }]) =>
+        visible || focused || appState === "active" ? [environmentId] : [],
+      ),
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it("only the workspace of the chat on screen is told that the client is in front", async () => {
+  await using app = await openChatBesideOther("w9");
+  const { other, router, second, thread, told } = app;
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+
+  await router.navigate({ to: `/${other}/${second.id}` });
+  await expect.poll(told).toEqual([other]);
+  // A new thread, which has no address of its workspace's.
+  await createNewThreadHandler(router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  await router.navigate({ to: `/${other}/${thread.id}` });
+  await expect.poll(told).toEqual([other]);
+  // A linked environment's chat, read through the workspace.
+  router.history.push(`/linked/${ENVIRONMENT_ID}/linked/${thread.id}`);
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.poll(told).toEqual([]);
+  visibility.mockRestore();
+  focus.mockRestore();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+});
+
+it("settings about a workspace have it told that the client is in front, over another's chat too", async () => {
+  await using app = await openChatBesideOther("w10");
+  const { other, router, second, told } = app;
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  router.history.push(`/settings/providers?environmentId=${other}`);
+  // The page's first transform takes a second.
+  await expect.poll(told, { timeout: 10_000 }).toEqual([other]);
+  router.history.back();
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+
+  // Named no workspace, the page shows the first one connected.
+  await router.navigate({ to: `/${other}/${second.id}` });
+  await expect.poll(told).toEqual([other]);
+  router.history.push("/settings/providers");
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  // A page about them all leaves it to the chat behind.
+  router.history.push("/settings/keybindings");
+  await expect.poll(told).toEqual([other]);
+});
+
+it("settings opened with no chat behind have the workspace they show told", async () => {
+  await using app = await openChatBesideOther("w11");
+  const { router, told, thread } = app;
+  router.history.push(`/linked/${ENVIRONMENT_ID}/linked/${thread.id}`);
+  await expect.element(page.getByText("Read-only")).toBeVisible();
+  router.history.push("/settings/keybindings");
+  await expect.poll(told, { timeout: 10_000 }).toEqual([]);
+  router.history.push("/settings/providers");
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 });

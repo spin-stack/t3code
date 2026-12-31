@@ -17,7 +17,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useRouter } from "@tanstack/react-router";
+import { useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -33,11 +33,13 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useInFront } from "./inFront";
 import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { waitForAtomValue } from "../state/waitForAtomValue";
+import type { ThreadRouteTarget } from "../threadRoutes";
 
 export type SpinboxEnvironmentState = "asleep" | "waking" | "ready" | "failed";
 
@@ -279,10 +281,49 @@ export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: bool
 }
 
 /**
+ * Whether a saved environment's server refuses its pairing, where only a new one helps: it refused the
+ * token, or another server is there now.
+ */
+function refusesPairing({ phase, lastFailure }: SupervisorConnectionState): boolean {
+  return (
+    phase === "blocked" &&
+    lastFailure !== null &&
+    (isHostCredentialRefusal(lastFailure) || lastFailure.failureCause === "environment_replaced")
+  );
+}
+
+/**
+ * connectNow has a saved environment that is not connected try again now, by retry: its own next try
+ * can be minutes away. The client's waits between tries start over too, from a second. An attempt under
+ * way is left to end, as it may be the one that connects, and a server that refused the pairing is not
+ * asked again: pairingAnswer says it did.
+ */
+export async function connectNow(
+  registry: AtomRegistry.AtomRegistry,
+  connection: Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>,
+  retry: () => unknown,
+): Promise<void> {
+  let waits = false;
+  await waitForAtomValue({
+    registry,
+    atom: connection,
+    predicate: (result) => {
+      const state = Option.getOrUndefined(AsyncResult.value(result));
+      // "available" is an environment switched off, and what one reads as before its state is known.
+      if (!state || state.phase === "available" || state.phase === "connecting") return false;
+      waits = state.phase !== "connected" && !refusesPairing(state);
+      return true;
+    },
+    timeoutMs: 30_000,
+  });
+  if (waits) retry();
+}
+
+/**
  * pairingAnswer is what a saved environment's server says of its pairing: "taken" once connected,
- * "refused" where only a new pairing helps - it refused the token, or another server is there now.
- * undefined where it said neither within withinMs: one that cannot be reached, or that is still
- * starting, refuses nothing, and the client's own reconnects go on.
+ * "refused" where only a new pairing helps (refusesPairing). undefined where it said neither within
+ * withinMs: one that cannot be reached, or that is still starting, refuses nothing, and the client's
+ * own reconnects go on.
  */
 export async function pairingAnswer(
   registry: AtomRegistry.AtomRegistry,
@@ -295,14 +336,8 @@ export async function pairingAnswer(
     atom: connection,
     predicate: (result) => {
       const state = Option.getOrUndefined(AsyncResult.value(result));
-      const failure = state?.phase === "blocked" ? state.lastFailure : null;
       if (state?.phase === "connected") answer = "taken";
-      else if (
-        failure !== null &&
-        (isHostCredentialRefusal(failure) || failure.failureCause === "environment_replaced")
-      ) {
-        answer = "refused";
-      }
+      else if (state !== undefined && refusesPairing(state)) answer = "refused";
       return answer !== undefined;
     },
     timeoutMs: withinMs,
@@ -373,6 +408,8 @@ export function createSpinboxOpener(deps: {
   /** Pairs as registerPairing does, answering the environment saved. */
   readonly connect: (input: { readonly pairingUrl: string }) => Promise<EnvironmentId>;
   readonly land: (opened: Opened, landing: SpinboxLanding) => Promise<void>;
+  /** Has the environment connect now where it is not connected (connectNow). */
+  readonly connectNow: (environmentId: EnvironmentId) => unknown;
   /** What the environment's server says of its pairing (pairingAnswer). */
   readonly answer: (
     environmentId: EnvironmentId,
@@ -472,6 +509,8 @@ export function createSpinboxOpener(deps: {
         void forgetReplaced(opened);
         return opened;
       }
+      // The chat on screen has it done as the person comes to it (SpinboxPairing).
+      if (landing.to !== "shown") void deps.connectNow(opened.environmentId);
       // A server that does not answer is waited on while its chat is on screen. A caller that starts
       // something there waits once: not on a dead network.
       const answer = (async () => {
@@ -541,10 +580,20 @@ export function hasUnsentWords(environmentId: EnvironmentId): boolean {
   );
 }
 
+/** useConnectNow is connectNow for a saved environment by its id. */
+function useConnectNow() {
+  const retryNow = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  return (environmentId: EnvironmentId) =>
+    connectNow(appAtomRegistry, environmentCatalog.stateAtom(environmentId), () =>
+      retryNow(environmentId),
+    );
+}
+
 /** useOpenSpinboxEnvironment opens a Spinbox workspace at a landing (createSpinboxOpener). */
 export function useOpenSpinboxEnvironment() {
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, { reportFailure: false });
+  const connectNow = useConnectNow();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   return createSpinboxOpener({
@@ -584,6 +633,7 @@ export function useOpenSpinboxEnvironment() {
         });
       }
     },
+    connectNow,
     answer: (environmentId, withinMs) =>
       pairingAnswer(appAtomRegistry, environmentCatalog.stateAtom(environmentId), withinMs),
     onScreen: (environmentId) =>
@@ -608,9 +658,12 @@ const NO_CONNECTION = Atom.make(AsyncResult.initial<SupervisorConnectionState>()
  * is left to the chat's own banner, or to the address's own "not found".
  */
 export function SpinboxPairing({ environmentId }: { environmentId: string | undefined }) {
+  const { threadId } = useParams({ strict: false }) as { threadId?: string };
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();
+  const connectNow = useConnectNow();
+  const entry = useRouterState({ select: ({ location }) => location.state.__TSR_index });
   // The workspace this client paired under that id. Where it paired none, the one told with it, if
   // it is one alone: an id two workspaces are told with says neither.
   const shown = environmentId as EnvironmentId | undefined;
@@ -630,13 +683,22 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   const asked = useRef<string | undefined>(undefined);
   // The workspace whose chat was last on screen: another one is the person coming to it.
   const at = useRef<string | undefined>(undefined);
+  // The chat last on screen and its place in the history. A person coming to another takes another
+  // place; the client moving by itself, as its server's list of chats changes, keeps the one it has.
+  const last = useRef<{ chat?: string | undefined; entry?: number }>({});
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens another workspace's server, once per state it is told in and each time its connection is lost, while this chat's address names it
   useEffect(() => {
     if (!inSpinbox() || !catalog.isReady) return;
     if (wanted && connected) unproven.delete(wanted.workspaceId);
+    const lost = wanted !== undefined && (!connected || wantsPairing(wanted, true));
+    const chat = wanted && `${wanted.workspaceId} ${threadId}`;
+    if (chat !== last.current.chat) {
+      const byPerson = entry !== last.current.entry;
+      last.current = { chat, entry };
+      if (byPerson && lost && shown && !told) void connectNow(shown);
+    }
     const came = wanted?.workspaceId !== at.current;
     at.current = wanted?.workspaceId;
-    const lost = wanted !== undefined && (!connected || wantsPairing(wanted, true));
     const ask = lost ? `${wanted.workspaceId} ${wanted.state}` : undefined;
     if (ask === asked.current) return;
     asked.current = ask;
@@ -696,5 +758,20 @@ export function SpinboxForget() {
       told,
     );
   }, [forget, saved, told]);
+  return null;
+}
+
+/**
+ * SpinboxInFront says whose chat is on screen, so that only that workspace's server is told that the
+ * client is in front (inFront). It draws nothing.
+ */
+export function SpinboxInFront({ target }: { readonly target: ThreadRouteTarget | null }) {
+  const drafted = useComposerDraftStore((store) =>
+    target?.kind === "draft" ? store.getDraftSession(target.draftId)?.environmentId : undefined,
+  );
+  // A linked chat is read through another workspace's server, which its address names.
+  const { viaEnvironmentId } = useParams({ strict: false }) as { viaEnvironmentId?: EnvironmentId };
+  const own = target?.kind === "server" ? target.threadRef.environmentId : drafted;
+  useInFront(own ?? viaEnvironmentId);
   return null;
 }
