@@ -28,7 +28,7 @@ import {
 } from "../../../../packages/client-runtime/testkit/story/Runner";
 import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
+import { connectNow, createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
 import { carriesSocketHeaders } from "./socketHeaders";
 
 const { Auth, Client, Connection } = Story;
@@ -175,6 +175,10 @@ const opens = (
         land: async (opened, at) => {
           landed.push([opened.environmentId, at.to]);
         },
+        connectNow: (environmentId) =>
+          connectNow(registry, catalog.stateAtom(environmentId), () =>
+            runAtomCommand(registry, catalog.retryNow, environmentId),
+          ),
         answer: (environmentId, withinMs) =>
           pairingAnswer(registry, catalog.stateAtom(environmentId), withinMs),
         onScreen: (environmentId) => landed.at(-1)?.[0] === environmentId,
