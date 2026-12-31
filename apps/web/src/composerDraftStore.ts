@@ -1767,7 +1767,10 @@ export function questionAttachmentDraftEnvironmentPrefix(environmentId: Environm
   return `${encodeURIComponent(JSON.stringify(environmentId))}:question-`;
 }
 
-function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {
+export function draftKeyBelongsToEnvironment(
+  draftKey: string,
+  environmentId: EnvironmentId,
+): boolean {
   return (
     (queuedRunEditThreadRef(draftKey) ?? parseScopedThreadKey(draftKey))?.environmentId ===
       environmentId || draftKey.startsWith(questionAttachmentDraftEnvironmentPrefix(environmentId))

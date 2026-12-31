@@ -10,7 +10,8 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -18,7 +19,8 @@ import { vi } from "vite-plus/test";
 
 import { makeAtomRuntime } from "../../../../packages/client-runtime/testkit/story/Runner";
 import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
-import { createSpinboxOpener } from "./environments";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
 import { carriesSocketHeaders } from "./socketHeaders";
 
 const { Auth, Client } = Story;
@@ -120,7 +122,11 @@ const refused = Client.awaitPhase(
 );
 
 /** Opens the workspace as the client does (useOpenSpinboxEnvironment), over this story's client. */
-const opens = (landing: Landing, landed: Array<[string, Landing["to"]]> = []) =>
+const opens = (
+  landing: Landing,
+  landed: Array<[string, Landing["to"]]> = [],
+  ended = (_opened: Awaited<ReturnType<ReturnType<typeof createSpinboxOpener>>>) => {},
+) =>
   Story.do(`open the workspace, landing ${landing.to}`, (state) =>
     Effect.gen(function* () {
       const registry = state.atomRegistry;
@@ -147,8 +153,12 @@ const opens = (landing: Landing, landed: Array<[string, Landing["to"]]> = []) =>
         land: async (opened, at) => {
           landed.push([opened.environmentId, at.to]);
         },
+        answer: (environmentId, withinMs) =>
+          pairingAnswer(registry, catalog.stateAtom(environmentId), withinMs),
+        onScreen: (environmentId) => landed.at(-1)?.[0] === environmentId,
+        forget: (environmentId) => runAtomCommand(registry, catalog.remove, environmentId),
       });
-      void open("w1", landing);
+      void open("w1", landing).then(ended);
     }),
   );
 
@@ -170,7 +180,7 @@ const onlySaved = (id: string) =>
   );
 
 /** Five minutes, in which a client that cannot reach its server tries again and again. */
-const fiveMinutes = Array.from({ length: 30 }, () => Story.advance("10 seconds"));
+const fiveMinutes = Array.from({ length: 300 }, () => Story.advance("1 second"));
 
 describe("opening a workspace whose T3 no longer takes the saved pairing", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -233,6 +243,130 @@ describe("opening a workspace whose T3 no longer takes the saved pairing", () =>
   });
 });
 
+describe("a pairing refused once the workspace is open", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect("is asked for again, the chat landed on meanwhile", () => {
+    const window = framedBy();
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      ...paired,
+      revoked(),
+      Story.do("the server does not answer", (state) => {
+        state.host(workspace).endpointBehavior().httpNetworkError = true;
+      }),
+      Client.restart(),
+      opens(CHAT, landed),
+      ...fiveMinutes,
+      Story.do("it is open, with no pairing", (state) => {
+        expect(landed).toEqual([["env-w1", "chat"]]);
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
+        expect(window.spinboxPair).not.toHaveBeenCalled();
+        state.host(workspace).endpointBehavior().httpNetworkError = false;
+      }),
+      ...fiveMinutes,
+      page("the page was asked", () => {
+        expect(window.spinboxPair.mock.calls).toEqual([["w1"]]);
+      }),
+      connected("env-w1"),
+      page("the page is told again, since it was asked again", () => {
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1"], ["w1"]]);
+      }),
+    );
+  });
+
+  it.effect("is not asked for again once the person has gone elsewhere", () => {
+    const window = framedBy();
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      ...paired,
+      revoked(),
+      Story.do("the server does not answer", (state) => {
+        state.host(workspace).endpointBehavior().httpNetworkError = true;
+      }),
+      Client.restart(),
+      opens(CHAT, landed),
+      ...fiveMinutes,
+      Story.do("they open another workspace, and then the server answers", (state) => {
+        expect(landed).toEqual([["env-w1", "chat"]]);
+        landed.push(["env-w2", "chat"]);
+        state.host(workspace).endpointBehavior().httpNetworkError = false;
+      }),
+      ...fiveMinutes,
+      refused,
+      Story.do("they are left where they are", () => {
+        expect(window.spinboxPair).not.toHaveBeenCalled();
+        expect(landed.at(-1)).toEqual(["env-w2", "chat"]);
+      }),
+    );
+  });
+
+  // A send and a delete stay where they are, and go to the environment the opening answers.
+  it.effect("answers a send the server a home made again has", () => {
+    framedBy("");
+    const ended = vi.fn();
+    return story(
+      ...paired,
+      Auth.setIdentity(workspace, "env-new"),
+      Client.restart(),
+      opens({ to: "here" }, [], ended),
+      page("the send goes on", () => {
+        expect(ended.mock.calls).toEqual([[expect.objectContaining({ environmentId: "env-new" })]]);
+      }),
+      connected("env-new"),
+    );
+  });
+
+  it.effect("leaves the chat on screen as it is, while the page tells the id before", () => {
+    const window = framedBy("env-w1");
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      ...paired,
+      Auth.setIdentity(workspace, "env-new"),
+      Client.restart(),
+      opens(CHAT, landed),
+      connected("env-new"),
+      onlySaved("env-new"),
+      opens({ to: "shown", environmentId: EnvironmentId.make("env-new") }, landed),
+      page("the chat on screen is looked at", () => {
+        expect(landed.at(-1)).toEqual(["env-new", "shown"]);
+      }),
+      ...fiveMinutes,
+      Story.do("one pairing did", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+      }),
+    );
+  });
+});
+
+describe("words typed to a server that is gone", () => {
+  afterEach(() => useComposerDraftStore.setState(useComposerDraftStore.getInitialState()));
+  const environmentId = EnvironmentId.make("env-w1");
+
+  it("keep what was saved of it until they are sent", () => {
+    const chat = scopeThreadRef(environmentId, ThreadId.make("t1"));
+    const elsewhere = scopeThreadRef(EnvironmentId.make("env-w2"), ThreadId.make("t1"));
+    const { setPrompt } = useComposerDraftStore.getState();
+    setPrompt(elsewhere, "Make refunds idempotent");
+    expect(hasUnsentWords(environmentId)).toBe(false);
+    setPrompt(chat, "Make refunds idempotent");
+    expect(hasUnsentWords(environmentId)).toBe(true);
+    setPrompt(chat, "");
+    expect(hasUnsentWords(environmentId)).toBe(false);
+  });
+
+  it("are a new chat's too", () => {
+    const draftId = DraftId.make("draft-1");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, ProjectId.make("p1")), draftId, {
+      threadId: ThreadId.make("t1"),
+    });
+    expect(hasUnsentWords(environmentId)).toBe(false);
+    store.setPrompt(draftId, "Make refunds idempotent");
+    expect(hasUnsentWords(environmentId)).toBe(true);
+  });
+});
+
 describe("a server that refuses the new pairing too", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -269,10 +403,16 @@ describe("a server that refuses the new pairing too", () => {
         expect(window.spinboxPair).toHaveBeenCalledTimes(1);
         expect(window.spinboxOpened.mock.calls).toEqual([["w1"], ["w1"]]);
       }),
+      refused,
+      opens({ to: "shown", environmentId: workspace.environmentId }),
       ...fiveMinutes,
       refused,
-      Story.do("no more was asked", () => {
+      Story.do("no more was asked, not by the chat on screen either", () => {
         expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+      }),
+      opens(CHAT),
+      page("opening it again asks once more", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(2);
       }),
     );
   });

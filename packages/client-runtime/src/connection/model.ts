@@ -98,6 +98,8 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_not_enabled",
   "approval_pending",
   "sign_in_missing",
+  // The address answered as another environment than the one expected there.
+  "environment_replaced",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 

@@ -1,8 +1,13 @@
 // The environments are Spinbox's: every workspace of the person's, told by the dashboard framing this
-// client (window.spinboxEnvironments, "spinbox:environments"). None is added by hand: a workspace is
-// paired when it is opened, through window.spinboxPair, which wakes it and answers the pairing URL.
-// One saved for a workspace the page no longer tells is forgotten.
+// client (window.spinboxEnvironments, "spinbox:environments"). None is added by hand: opening one pairs
+// it through window.spinboxPair, which wakes it, and again where its server refuses what was saved. One
+// saved for a workspace the page no longer tells, or for a server it no longer has, is forgotten.
 import { useAtomValue } from "@effect/atom-react";
+import {
+  type ConnectionAttemptError,
+  isHostCredentialRefusal,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -10,8 +15,15 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import {
+  composerDraftHasUserContent,
+  draftKeyBelongsToEnvironment,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -42,11 +54,15 @@ export interface SpinboxEnvironment {
   readonly dir: string;
 }
 
-/** Where opening a workspace lands: one of its chats, a new chat in its project, or where it is. */
+/**
+ * Where opening a workspace lands: one of its chats, a new chat in its project, where it is, or on
+ * the chat on screen, whose address names environmentId.
+ */
 type SpinboxLanding =
   | { readonly to: "chat"; readonly threadId: string }
   | { readonly to: "new" }
-  | { readonly to: "here" };
+  | { readonly to: "here" }
+  | { readonly to: "shown"; readonly environmentId: EnvironmentId };
 
 declare global {
   interface Window {
@@ -185,12 +201,21 @@ export function savedEnvironmentId(
     const id = environment.environmentId as EnvironmentId;
     return catalog.entries.has(id) ? id : undefined;
   }
-  for (const [id, entry] of catalog.entries) {
+  return environmentIdsAt(catalog, environment)[0];
+}
+
+/** Each environment this client paired at the workspace's address, which only its server answers. */
+function environmentIdsAt(
+  catalog: EnvironmentCatalogState,
+  environment: SpinboxEnvironment,
+): EnvironmentId[] {
+  return [...catalog.entries].flatMap(([id, entry]) => {
     const profile = Option.getOrUndefined(entry.profile);
-    if (profile?._tag !== "BearerConnectionProfile") continue;
-    if (sameBase(profile.httpBaseUrl, environment.httpBaseUrl)) return id;
-  }
-  return undefined;
+    return profile?._tag === "BearerConnectionProfile" &&
+      sameBase(profile.httpBaseUrl, environment.httpBaseUrl)
+      ? [id]
+      : [];
+  });
 }
 
 /** Whether an address is one the page gives a workspace: <workspace>.spinbox.invalid. */
@@ -251,6 +276,39 @@ export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: bool
   return !saved || wanted.state !== "ready";
 }
 
+/** Whether the address answered as another environment than the one saved or told there. */
+const isAnotherServer = (error: unknown) =>
+  (error as ConnectionAttemptError | null)?.failureCause === "environment_replaced";
+
+/**
+ * pairingAnswer is what a saved environment's server says of its pairing: "taken" once connected,
+ * "refused" where only a new pairing helps - it refused the token, or another server is there now.
+ * undefined where it said neither within withinMs: one that cannot be reached, or that is still
+ * starting, refuses nothing, and the client's own reconnects go on.
+ */
+export async function pairingAnswer(
+  registry: AtomRegistry.AtomRegistry,
+  connection: Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>,
+  withinMs: number,
+): Promise<"taken" | "refused" | undefined> {
+  let answer: "taken" | "refused" | undefined;
+  await waitForAtomValue({
+    registry,
+    atom: connection,
+    predicate: (result) => {
+      const state = Option.getOrUndefined(AsyncResult.value(result));
+      const failure = state?.phase === "blocked" ? state.lastFailure : null;
+      if (state?.phase === "connected") answer = "taken";
+      else if (failure !== null && (isHostCredentialRefusal(failure) || isAnotherServer(failure))) {
+        answer = "refused";
+      }
+      return answer !== undefined;
+    },
+    timeoutMs: withinMs,
+  });
+  return answer;
+}
+
 // `t3 thread start` names its thread mcp:<uuid>, so a colon is part of an id; a slash never is.
 const threadIdPattern = /^[A-Za-z0-9_:-]+$/;
 
@@ -277,15 +335,24 @@ export function readOpening(
 interface Opened {
   readonly environmentId: EnvironmentId;
   readonly environment: SpinboxEnvironment;
+  /** Whether this opening paired it, rather than found it saved. */
+  readonly paired: boolean;
 }
 
 // What opening each workspace waits on - told, saved, paired where it has to be - one at a time
 // each, across openers: the layout remounts, and the page may ask again while a pairing is out.
 const opening = new Map<string, Promise<Opened>>();
+// Each workspace a pairing was asked for, and whose chat has not been seen connected since. Its
+// server refusing that one too is for the chat's own banner to say: the chat asks for no more.
+const unproven = new Set<string>();
+
+/** As long as this client is open: the longest a timer runs. */
+const whileOpen = 2 ** 31 - 1;
 
 /**
  * createSpinboxOpener opens Spinbox workspaces: each paired where this client has not saved it or
  * it is not ready, then the landing shown, and the page told how it went (window.spinboxOpened).
+ * One saved lands at once, and is paired again, once, where its server then refuses what was saved.
  */
 export function createSpinboxOpener(deps: {
   /** The saved environments, once this client has read them. */
@@ -293,19 +360,59 @@ export function createSpinboxOpener(deps: {
   /** Pairs as registerPairing does, answering the environment saved. */
   readonly connect: (input: ReturnType<typeof pairingInput>) => Promise<EnvironmentId>;
   readonly land: (opened: Opened, landing: SpinboxLanding) => Promise<void>;
+  /** What the environment's server says of its pairing (pairingAnswer). */
+  readonly answer: (
+    environmentId: EnvironmentId,
+    withinMs: number,
+  ) => ReturnType<typeof pairingAnswer>;
+  /** Whether a chat in the environment, or a new one for it, is on screen. */
+  readonly onScreen: (environmentId: EnvironmentId) => boolean;
+  /** Forgets a saved environment whose server is gone, unless words wait there to be sent. */
+  readonly forget: (environmentId: EnvironmentId) => Promise<unknown>;
 }) {
-  const savedOrPaired = async (workspaceId: string): Promise<Opened> => {
-    const environment = await toldEnvironment(workspaceId);
-    const saved = savedEnvironmentId(await deps.catalog(), environment);
-    if (saved !== undefined && !wantsPairing(environment, true)) {
-      return { environmentId: saved, environment };
-    }
+  const pair = async (environment: SpinboxEnvironment): Promise<Opened> => {
     if (!window.spinboxPair) throw new Error("This client is not framed by Spinbox.");
-    const pairingUrl = await window.spinboxPair(workspaceId);
-    return {
-      environmentId: await deps.connect(pairingInput(environment, pairingUrl)),
-      environment,
-    };
+    // Before the pairing: its connection can be up before T3 answers that it is saved.
+    unproven.add(environment.workspaceId);
+    const pairingUrl = await window.spinboxPair(environment.workspaceId);
+    const environmentId = await deps
+      .connect(pairingInput(environment, pairingUrl))
+      .catch((error: unknown) => {
+        // The id the page told is older than the server that answered it with this pairing: T3
+        // found another one there, and refused before it spent the code.
+        if (!isAnotherServer(error)) throw error;
+        return deps.connect({ pairingUrl });
+      });
+    return { environmentId, environment, paired: true };
+  };
+  const savedOrPaired = async (workspaceId: string, landing: SpinboxLanding): Promise<Opened> => {
+    const environment = await toldEnvironment(workspaceId);
+    const catalog = await deps.catalog();
+    // The chat on screen is in the environment its address names, whose server says whether it is
+    // still the workspace's: the id the page told may be the one before it, or after.
+    const saved =
+      landing.to === "shown" &&
+      environmentIdsAt(catalog, environment).includes(landing.environmentId)
+        ? landing.environmentId
+        : savedEnvironmentId(catalog, environment);
+    return saved !== undefined && !wantsPairing(environment, true)
+      ? { environmentId: saved, environment, paired: false }
+      : pair(environment);
+  };
+  const shared = (workspaceId: string, start: () => Promise<Opened>): Promise<Opened> => {
+    const under = opening.get(workspaceId);
+    if (under !== undefined) return under;
+    const pending = start();
+    opening.set(workspaceId, pending);
+    const settled = () => opening.delete(workspaceId);
+    void pending.then(settled, settled);
+    return pending;
+  };
+  // Once the server at a workspace's address is known, each other one paired there is gone.
+  const forgetReplaced = async (known: Opened) => {
+    const there = environmentIdsAt(await deps.catalog(), known.environment);
+    if (!known.paired && !there.includes(known.environmentId)) return;
+    for (const id of there) if (id !== known.environmentId) await deps.forget(id);
   };
   const failed = (error: unknown) => ({
     error: error instanceof Error ? error.message : String(error),
@@ -315,23 +422,54 @@ export function createSpinboxOpener(deps: {
     workspaceId: string,
     landing: SpinboxLanding,
   ): Promise<Opened | { readonly error: string }> => {
-    let pending = opening.get(workspaceId);
-    // The open already under way lands where it was asked, and tells the page.
-    if (pending !== undefined && landing.to === "here") return pending.catch(failed);
-    if (pending === undefined) {
-      pending = savedOrPaired(workspaceId);
-      opening.set(workspaceId, pending);
-      const settled = () => opening.delete(workspaceId);
-      void pending.then(settled, settled);
-    }
+    // The page hears of what it asked to open, and of each pairing it was asked for: from the open
+    // that asked, not from one that only joined it.
+    const asked = landing.to === "chat" || landing.to === "new";
+    let joined = opening.has(workspaceId);
+    const tell = (error?: string) => {
+      if (!asked && joined) return;
+      if (error === undefined) window.spinboxOpened?.(workspaceId);
+      else window.spinboxOpened?.(workspaceId, error);
+    };
     try {
-      const opened = await pending;
-      await deps.land(opened, landing);
-      window.spinboxOpened?.(workspaceId);
-      return opened;
+      const opened = await shared(workspaceId, () => savedOrPaired(workspaceId, landing));
+      const land = async (at: Opened) => {
+        if (landing.to !== "here") await deps.land(at, landing);
+      };
+      const landed = land(opened);
+      if (opened.paired) {
+        await landed;
+        tell();
+        void forgetReplaced(opened);
+        return opened;
+      }
+      // A caller that starts something there waits for the server to say, but not on a dead network.
+      const answer = deps.answer(opened.environmentId, landing.to === "here" ? 30_000 : whileOpen);
+      let left = () => false;
+      // What is saved shows before its server answers; a new chat may wait for that server.
+      if ((await Promise.race([answer, landed])) !== "refused") {
+        await landed;
+        if (landing.to !== "shown") tell();
+        if (landing.to !== "here") left = () => !deps.onScreen(opened.environmentId);
+      }
+      const said = await answer;
+      if (said === "taken") void forgetReplaced(opened);
+      joined = opening.has(workspaceId);
+      const asksNoMore = landing.to === "shown" && unproven.has(workspaceId) && !joined;
+      // One the person has left by now is not brought back: going there again opens it again.
+      if (said !== "refused" || asksNoMore || left()) return opened;
+      const again = await shared(workspaceId, () => pair(opened.environment));
+      if (again.environmentId === opened.environmentId) await landed.catch(() => land(again));
+      else {
+        landed.catch(() => {});
+        await land(again);
+      }
+      tell();
+      void forgetReplaced(again);
+      return again;
     } catch (error) {
       const why = failed(error);
-      window.spinboxOpened?.(workspaceId, why.error);
+      tell(why.error);
       return why;
     }
   };
@@ -355,9 +493,21 @@ export async function projectAt(environmentId: EnvironmentId, dir: string) {
   return project;
 }
 
+/** Whether words typed to an environment's agent wait there to be sent. */
+export function hasUnsentWords(environmentId: EnvironmentId): boolean {
+  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  return Object.entries(draftsByThreadKey).some(
+    ([key, draft]) =>
+      composerDraftHasUserContent(draft) &&
+      (draftThreadsByThreadKey[key]?.environmentId === environmentId ||
+        draftKeyBelongsToEnvironment(key, environmentId)),
+  );
+}
+
 /** useOpenSpinboxEnvironment opens a Spinbox workspace at a landing (createSpinboxOpener). */
 export function useOpenSpinboxEnvironment() {
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
+  const remove = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   return createSpinboxOpener({
@@ -385,41 +535,67 @@ export function useOpenSpinboxEnvironment() {
         const project = await projectAt(environmentId, environment.dir);
         const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
         if (opened) chooseWorkspace(opened.draftId, "manual");
+      } else if (landing.to === "shown" && landing.environmentId !== environmentId) {
+        const shown = router.state.matches
+          .map((match) => match.params as { environmentId?: string; threadId?: string })
+          .find((params) => params.environmentId === landing.environmentId);
+        if (shown?.threadId === undefined) return;
+        await router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: shown.threadId },
+          replace: true,
+        });
       }
+    },
+    answer: (environmentId, withinMs) =>
+      pairingAnswer(appAtomRegistry, environmentCatalog.stateAtom(environmentId), withinMs),
+    onScreen: (environmentId) =>
+      router.state.matches.some((match) => {
+        const at = match.params as { environmentId?: string; draftId?: string };
+        const { draftThreadsByThreadKey: drafts } = useComposerDraftStore.getState();
+        const shown = at.draftId === undefined ? at : drafts[at.draftId];
+        return shown?.environmentId === environmentId;
+      }),
+    forget: async (environmentId) => {
+      if (!hasUnsentWords(environmentId)) await remove(environmentId);
     },
   });
 }
 
-const HERE: SpinboxLanding = { to: "here" };
+const NO_CONNECTION = Atom.make(AsyncResult.initial<SupervisorConnectionState>());
 
 /**
- * SpinboxPairing pairs the environment a chat's address names when wantsPairing says so: a chat of
- * another workspace, opened by its link, is that workspace chosen, and woken. It draws nothing; a
- * pairing refused is left to the address's own "not found".
+ * SpinboxPairing opens the workspace whose chat is on screen each time it is not connected: a chat
+ * of another workspace, opened by its link, is that workspace chosen, and woken, and one whose
+ * server no longer takes what this client saved is paired again. It draws nothing; a pairing refused
+ * is left to the chat's own banner, or to the address's own "not found".
  */
 export function SpinboxPairing({ environmentId }: { environmentId: string | undefined }) {
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();
-  const wanted = environments.find(
-    (e) => e.environmentId !== "" && e.environmentId === environmentId,
+  // By T3's id where Spinbox knows it, else as the workspace this client paired under that id.
+  const shown = environmentId as EnvironmentId | undefined;
+  const wanted =
+    shown &&
+    (environments.find((e) => e.environmentId === shown) ??
+      environments.find((e) => environmentIdsAt(catalog, e).includes(shown)));
+  const connected = useAtomValue(
+    shown && catalog.entries.has(shown) ? environmentCatalog.stateAtom(shown) : NO_CONNECTION,
+    (state) => Option.getOrUndefined(AsyncResult.value(state))?.phase === "connected",
   );
-  // The workspace and state it last paired for: every telling renders this again, and a workspace
+  // The workspace and state it last opened for: every telling renders this again, and a workspace
   // that failed is still failed once the page refused its pairing.
   const asked = useRef<string | undefined>(undefined);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pairing with another workspace's server, started once per state it is told in while this chat's address names it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens another workspace's server, once per state it is told in and each time its connection is lost, while this chat's address names it
   useEffect(() => {
-    const pair =
-      inSpinbox() &&
-      catalog.isReady &&
-      wanted !== undefined &&
-      wantsPairing(wanted, savedEnvironmentId(catalog, wanted) !== undefined)
-        ? wanted
-        : undefined;
-    const ask = pair && `${pair.workspaceId} ${pair.state}`;
+    if (!inSpinbox() || !catalog.isReady) return;
+    if (wanted && connected) unproven.delete(wanted.workspaceId);
+    const lost = wanted !== undefined && (!connected || wantsPairing(wanted, true));
+    const ask = lost ? `${wanted.workspaceId} ${wanted.state}` : undefined;
     if (ask === asked.current) return;
     asked.current = ask;
-    if (pair) void open(pair.workspaceId, HERE);
+    if (lost && shown) void open(wanted.workspaceId, { to: "shown", environmentId: shown });
   });
   return null;
 }

@@ -266,7 +266,14 @@ describe("opening a Spinbox workspace", () => {
   function opener(catalog: EnvironmentCatalogState) {
     const connect = vi.fn(async (_: ReturnType<typeof pairingInput>) => EnvironmentId.make("e1"));
     const land = vi.fn(async (_opened: { environmentId: string }, _landing: unknown) => {});
-    const open = createSpinboxOpener({ catalog: async () => catalog, connect, land });
+    const open = createSpinboxOpener({
+      catalog: async () => catalog,
+      connect,
+      land,
+      answer: async () => "taken",
+      onScreen: () => true,
+      forget: async () => {},
+    });
     return { open, connect, land };
   }
 
