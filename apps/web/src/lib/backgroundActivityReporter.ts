@@ -111,6 +111,15 @@ function getClientId(storageKey: string): string {
   }
 }
 
+/** Spinbox: called as an environment is forgotten (spin/environments). */
+export function forgetClientId(environmentId: EnvironmentId): void {
+  try {
+    window.localStorage.removeItem(ownKey(CLIENT_ID_STORAGE_KEY, environmentId));
+  } catch {
+    // Storage that is blocked holds none.
+  }
+}
+
 function resolveClientKind(): ClientActivityReportInput["clientKind"] {
   return window.desktopBridge ? "desktop-renderer" : "web";
 }
