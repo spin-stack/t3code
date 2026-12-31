@@ -146,7 +146,7 @@ function createActivityReport(
     clientId: getClientId(),
     clientKind: resolveClientKind(),
     visible,
-    focused: visible && document.hasFocus(),
+    focused: document.hasFocus() && inFront(environmentId),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: visible ? "active" : "background",
     scopes,

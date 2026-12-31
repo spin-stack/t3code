@@ -33,7 +33,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { setShown } from "./inFront";
+import { useInFront } from "./inFront";
 import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
@@ -752,11 +752,9 @@ export function SpinboxInFront({ target }: { readonly target: ThreadRouteTarget 
   const drafted = useComposerDraftStore((store) =>
     target?.kind === "draft" ? store.getDraftSession(target.draftId)?.environmentId : undefined,
   );
-  const environmentId = target?.kind === "server" ? target.threadRef.environmentId : drafted;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the activity reporter, which runs outside React
-  useEffect(() => {
-    setShown(environmentId);
-    return () => setShown(undefined);
-  }, [environmentId]);
+  // A linked chat is read through another workspace's server, which its address names.
+  const { viaEnvironmentId } = useParams({ strict: false }) as { viaEnvironmentId?: EnvironmentId };
+  const own = target?.kind === "server" ? target.threadRef.environmentId : drafted;
+  useInFront(own ?? viaEnvironmentId);
   return null;
 }
