@@ -663,7 +663,10 @@ function useConnectNow() {
 function useConnectAgain() {
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const retryNow = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  // Another one on a redraw would have connectAgain begin anew, with all its tries.
+  const retryNow = useStableCallback(
+    useAtomCommand(environmentCatalog.retryNow, { reportFailure: false }),
+  );
   const shown = useSyncExternalStore(onShown, front, front);
   const workspaceId = environments.find((e) =>
     pairedAt(catalog, e).some((route) => route.target.environmentId === shown),
