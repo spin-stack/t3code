@@ -8,19 +8,21 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-import { SpinboxForget, SpinboxOpen, SpinboxPairing } from "../spin/environments";
+import { SpinboxForget, SpinboxInFront, SpinboxOpen, SpinboxPairing } from "../spin/environments";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   // Spinbox: a chat of a workspace this client has not paired with pairs it, what the page asks to
-  // open is opened, and a workspace it no longer lists is forgotten (spin/environments).
+  // open is opened, a workspace it no longer lists is forgotten, and only the one whose chat is on
+  // screen is told that the client is in front (spin/environments).
   const { environmentId } = useParams({ strict: false }) as { environmentId?: string };
   return (
     <>
       <SpinboxPairing environmentId={environmentId} />
       <SpinboxOpen />
       <SpinboxForget />
+      <SpinboxInFront target={shownTarget} />
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}

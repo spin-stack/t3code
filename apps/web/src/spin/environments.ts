@@ -33,11 +33,13 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { setShown } from "./inFront";
 import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { waitForAtomValue } from "../state/waitForAtomValue";
+import type { ThreadRouteTarget } from "../threadRoutes";
 
 export type SpinboxEnvironmentState = "asleep" | "waking" | "ready" | "failed";
 
@@ -739,5 +741,22 @@ export function SpinboxForget() {
       told,
     );
   }, [forget, saved, told]);
+  return null;
+}
+
+/**
+ * SpinboxInFront says whose chat is on screen, so that only that workspace's server is told that the
+ * client is in front (inFront). It draws nothing.
+ */
+export function SpinboxInFront({ target }: { readonly target: ThreadRouteTarget | null }) {
+  const drafted = useComposerDraftStore((store) =>
+    target?.kind === "draft" ? store.getDraftSession(target.draftId)?.environmentId : undefined,
+  );
+  const environmentId = target?.kind === "server" ? target.threadRef.environmentId : drafted;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the activity reporter, which runs outside React
+  useEffect(() => {
+    setShown(environmentId);
+    return () => setShown(undefined);
+  }, [environmentId]);
   return null;
 }
