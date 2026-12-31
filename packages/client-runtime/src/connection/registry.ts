@@ -244,8 +244,15 @@ interface EnvironmentServiceScope {
   readonly scope: Scope.Closeable;
 }
 
+/** Whether an address a connected server reports for itself becomes a route, as one saved so did. */
+export const LearnsRoutes = Context.Reference<boolean>(
+  "@t3tools/client-runtime/connection/registry/LearnsRoutes",
+  { defaultValue: () => true },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const learnsRoutes = yield* LearnsRoutes;
   const registryScope = yield* Scope.Scope;
   const storage = yield* Persistence.ConnectionTargetStore;
   const registrations = yield* Persistence.ConnectionRegistrationStore;
@@ -258,7 +265,9 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
-  const persistedTargets = yield* storage.list;
+  const persistedTargets = (yield* storage.list).filter(
+    (target) => learnsRoutes || !connectionRouteId(target).startsWith("learned:"),
+  );
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
@@ -446,7 +455,9 @@ export const make = Effect.gen(function* () {
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             initialPreferredRouteId,
-            learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
+            ...(learnsRoutes
+              ? { learnRoutes: (input) => learnRoutes({ environmentId, ...input }) }
+              : {}),
             followLabel: (label) => followServerLabel(environmentId, label),
             rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
           }).pipe(
@@ -670,6 +681,7 @@ export const make = Effect.gen(function* () {
         ...translatableDetail(
           msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
         ),
+        failureCause: "environment_saved_elsewhere",
       });
     }
   });
