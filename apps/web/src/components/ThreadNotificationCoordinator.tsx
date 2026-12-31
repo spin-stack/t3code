@@ -22,10 +22,12 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 
+import { environmentCatalog } from "../connection/catalog";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import { framed } from "../spin/hidden";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -295,6 +297,11 @@ export function startThreadNotifications(
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
+    // Spinbox: the workspace's name first, in view however long the title is.
+    const workspace = framed()
+      ? registry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target.label
+      : undefined;
+    const chat = workspace ? `${workspace} · ${thread.title}` : thread.title;
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
     const openThread = () =>
@@ -314,7 +321,7 @@ export function startThreadNotifications(
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
-        description: thread.title,
+        description: chat,
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -353,7 +360,7 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body: chat,
         // Closing the previous banner must not withdraw its replacement with the same native ID.
         tag: windows || macDesktop ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
