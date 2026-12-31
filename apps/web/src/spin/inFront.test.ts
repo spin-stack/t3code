@@ -1,10 +1,15 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the reporter is real; what it asks a session to send is read instead
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+  EnvironmentRegistry,
+} from "@t3tools/client-runtime/connection";
 import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -15,10 +20,31 @@ vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => ({
 }));
 
 import { layer } from "../lib/backgroundActivityReporter.ts";
+import { createSpinboxForgetter } from "./environments.ts";
 import { setShown } from "./inFront.ts";
 
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");
+
+const addressOf = (environmentId: EnvironmentId) => `https://${environmentId}.spinbox.invalid`;
+/** A workspace as the page tells it. */
+const told = (environmentId: EnvironmentId) => ({
+  workspaceId: environmentId,
+  environmentId,
+  label: environmentId,
+  state: "ready",
+  httpBaseUrl: addressOf(environmentId),
+  wsBaseUrl: addressOf(environmentId).replace(/^http/, "ws"),
+  dir: "/workspace",
+});
+/** The environment saved for it. */
+const paired = (environmentId: EnvironmentId) => {
+  const named = { environmentId, label: environmentId, connectionId: environmentId };
+  const { httpBaseUrl, wsBaseUrl } = told(environmentId);
+  const profile = new BearerConnectionProfile({ ...named, httpBaseUrl, wsBaseUrl });
+  const target = new BearerConnectionTarget(named);
+  return [environmentId, { target, profile: Option.some(profile), enabled: true }] as const;
+};
 
 describe("what each environment's server is told of the client", () => {
   let visibilityState: "visible" | "hidden";
@@ -54,6 +80,7 @@ describe("what each environment's server is told of the client", () => {
         localStorage: {
           getItem: (key: string) => storage.get(key) ?? null,
           setItem: (key: string, value: string) => void storage.set(key, value),
+          removeItem: (key: string) => void storage.delete(key),
         },
         ...(page.framed ? { spinboxPair: async () => "" } : {}),
       });
@@ -126,6 +153,17 @@ describe("what each environment's server is told of the client", () => {
       expect(b).toBeTruthy();
       expect(a).not.toBe(b);
       expect(yield* ids({ framed: true })).toEqual([a, b]);
+    }),
+  );
+
+  it.effect("framed by Spinbox, the id of a workspace that is forgotten goes with it", () =>
+    Effect.gen(function* () {
+      const [, b] = yield* ids({ framed: true });
+      const remove = vi.fn(async (_: EnvironmentId) => {});
+      const saved = { isReady: true, entries: new Map([paired(A), paired(B)]) };
+      createSpinboxForgetter(remove)(saved, [told(B)]);
+      yield* Effect.promise(() => remove.mock.results[0]!.value);
+      expect([...storage.values()]).toEqual([b]);
     }),
   );
 
