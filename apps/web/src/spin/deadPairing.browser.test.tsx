@@ -387,29 +387,43 @@ it("a chat the person comes to has its workspace connected then, not when the cl
   expect(pair).not.toHaveBeenCalled();
 });
 
-it("only the workspace of the chat on screen is told that the client is in front", async () => {
+/** Opens a chat as openChat does, with a second workspace connected too. */
+async function openChatBesideOther(workspaceId: string) {
+  const stack = new AsyncDisposableStack();
   const said = new Map<EnvironmentId, ClientActivityReportInput>();
-  using _reports = answerRpc(
-    WS_METHODS.serverReportClientActivity,
-    (report: ClientActivityReportInput, environmentId) =>
-      Effect.sync(() => void said.set(environmentId, report)),
+  stack.use(
+    answerRpc(
+      WS_METHODS.serverReportClientActivity,
+      (report: ClientActivityReportInput, environmentId) =>
+        Effect.sync(() => void said.set(environmentId, report)),
+    ),
   );
-  const told = () =>
-    [...said].flatMap(([environmentId, { visible, focused, appState }]) =>
-      visible || focused || appState === "active" ? [environmentId] : [],
-    );
-  await using app = await openChat("w7");
-  const { router, thread, second } = app;
+  const app = stack.use(await openChat(workspaceId));
   const other = EnvironmentId.make("other");
   const elsewhere = "https://other.example";
   app.tell(app.workspace, {
     ...app.workspace,
-    workspaceId: "w7-other",
+    workspaceId: `${workspaceId}-other`,
     environmentId: other,
     httpBaseUrl: elsewhere,
   });
   await save(other, elsewhere);
   await expect.poll(() => said.size).toBe(2);
+  return {
+    ...app,
+    other,
+    /** The environments last told that the client is in front. */
+    told: () =>
+      [...said].flatMap(([environmentId, { visible, focused, appState }]) =>
+        visible || focused || appState === "active" ? [environmentId] : [],
+      ),
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it("only the workspace of the chat on screen is told that the client is in front", async () => {
+  await using app = await openChatBesideOther("w9");
+  const { other, router, second, thread, told } = app;
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 
   await router.navigate({ to: `/${other}/${second.id}` });
@@ -419,6 +433,9 @@ it("only the workspace of the chat on screen is told that the client is in front
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
   await router.navigate({ to: `/${other}/${thread.id}` });
   await expect.poll(told).toEqual([other]);
+  // A linked environment's chat, read through the workspace.
+  router.history.push(`/linked/${ENVIRONMENT_ID}/linked/${thread.id}`);
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -427,5 +444,36 @@ it("only the workspace of the chat on screen is told that the client is in front
   visibility.mockRestore();
   focus.mockRestore();
   document.dispatchEvent(new Event("visibilitychange"));
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+});
+
+it("settings about a workspace have it told that the client is in front, over another's chat too", async () => {
+  await using app = await openChatBesideOther("w10");
+  const { other, router, second, told } = app;
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  router.history.push(`/settings/providers?environmentId=${other}`);
+  // The page's first transform takes a second.
+  await expect.poll(told, { timeout: 10_000 }).toEqual([other]);
+  router.history.back();
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+
+  // Named no workspace, the page shows the first one connected.
+  await router.navigate({ to: `/${other}/${second.id}` });
   await expect.poll(told).toEqual([other]);
+  router.history.push("/settings/providers");
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  // A page about them all leaves it to the chat behind.
+  router.history.push("/settings/keybindings");
+  await expect.poll(told).toEqual([other]);
+});
+
+it("settings opened with no chat behind have the workspace they show told", async () => {
+  await using app = await openChatBesideOther("w11");
+  const { router, told, thread } = app;
+  router.history.push(`/linked/${ENVIRONMENT_ID}/linked/${thread.id}`);
+  await expect.element(page.getByText("Read-only")).toBeVisible();
+  router.history.push("/settings/keybindings");
+  await expect.poll(told, { timeout: 10_000 }).toEqual([]);
+  router.history.push("/settings/providers");
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 });
