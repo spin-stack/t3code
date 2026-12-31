@@ -26,6 +26,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { framed } from "../spin/hidden";
 
 export const TIERS = ["off", "minimal", "full"] as const satisfies ReadonlyArray<TelemetryTier>;
 
@@ -280,7 +281,9 @@ export function planTelemetrySync(
   const editable = hosts.flatMap((host) =>
     host.state === "editable" && host.choice !== undefined ? [{ host, choice: host.choice }] : [],
   );
-  const sources = [local, ...editable.map(({ choice }) => choice)].filter(isTimed);
+  // Spinbox: each workspace keeps its own level, and this device's choice reaches them all.
+  const theirs = framed() ? [] : editable.map(({ choice }) => choice);
+  const sources = [local, ...theirs].filter(isTimed);
   const lowerFor = (target: TelemetryChoice): TimedTelemetryChoice | undefined =>
     sources
       .filter(
