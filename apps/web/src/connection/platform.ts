@@ -60,6 +60,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { framed } from "../spin/hidden";
 import {
   desktopLocalConnectionId,
   readDesktopBootstrapsResult,
@@ -424,7 +425,8 @@ export const analyticsDevice = {
       window.localStorage.setItem(ANALYTICS_DEVICE_ID_KEY, created);
       return created;
     }),
-  ),
+    // Spinbox: a connection to a workspace carries no id of the device.
+  ).pipe(Effect.map(Option.filter(() => !framed()))),
 };
 
 const PRIMARY_SESSION_CHECK_TIMEOUT = Duration.seconds(3);
