@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createSpinboxForgetter,
   createSpinboxOpener,
-  pairingInput,
   readOpening,
   readSpinboxEnvironments,
   savedEnvironmentId,
@@ -60,21 +59,6 @@ describe("the environments Spinbox tells", () => {
   });
 });
 
-// A pairing is asked with the URL Spinbox answered, and expects T3's own id where Spinbox knows it,
-// so a workspace whose server is not the one told is refused rather than saved under it.
-describe("what a pairing asks", () => {
-  const url = `${env.httpBaseUrl}/pair#token=t`;
-  it("expects T3's id where it is known", () => {
-    const told = readSpinboxEnvironments([{ ...env, environmentId: "e1" }])[0]!;
-    expect(pairingInput(told, url)).toEqual({ pairingUrl: url, expectedEnvironmentId: "e1" });
-  });
-
-  it("expects none before the workspace's server has said it", () => {
-    const told = readSpinboxEnvironments([env])[0]!;
-    expect(pairingInput(told, url)).toEqual({ pairingUrl: url });
-  });
-});
-
 // Spinbox wakes a workspace only for a pairing, and refuses this client's own reconnects to one that
 // does not run, so opening one is what pairs it: one this client has not, and one it saved whose
 // workspace is not ready - asleep, still starting, or failed.
@@ -95,35 +79,40 @@ describe("which environment opening pairs", () => {
   });
 });
 
-const savedAt = (id: string, httpBaseUrl: string): EnvironmentCatalogState => {
+/** One environment, saved at each address in turn: paired there, or learned from its server. */
+const savedAt = (
+  id: string,
+  ...at: [string | { readonly learned: string }, ...Array<string | { readonly learned: string }>]
+): EnvironmentCatalogState => {
   const environmentId = EnvironmentId.make(id);
-  const connectionId = `bearer:${id}`;
+  const routes = at.map((address) => {
+    const learned = typeof address !== "string";
+    const httpBaseUrl = learned ? address.learned : address;
+    const connectionId = `${learned ? "learned" : "bearer"}:${id}:${new URL(httpBaseUrl).origin}`;
+    return {
+      target: new BearerConnectionTarget({ environmentId, label: "localhost", connectionId }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId,
+          environmentId,
+          label: "localhost",
+          httpBaseUrl,
+          wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+          ...(learned ? { learned } : {}),
+        }),
+      ),
+    };
+  });
+  const [first, ...alternateRoutes] = routes;
   return {
     isReady: true,
-    entries: new Map([
-      [
-        environmentId,
-        {
-          target: new BearerConnectionTarget({ environmentId, label: "localhost", connectionId }),
-          profile: Option.some(
-            new BearerConnectionProfile({
-              connectionId,
-              environmentId,
-              label: "localhost",
-              httpBaseUrl,
-              wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
-            }),
-          ),
-          enabled: true,
-        },
-      ],
-    ]),
+    entries: new Map([[environmentId, { ...first!, alternateRoutes, enabled: true }]]),
   };
 };
 const nothingSaved: EnvironmentCatalogState = { isReady: true, entries: new Map() };
 
-// A workspace is the environment saved with T3's id where Spinbox knows it, else the one paired at
-// its address, which T3 keeps in its own form.
+// A workspace is the environment paired at its address, which T3 keeps in its own form, and with T3's
+// id where Spinbox knows it. An id alone names none: it can be the one another workspace has.
 describe("the environment saved for a workspace", () => {
   const told = (environmentId: string) =>
     readSpinboxEnvironments([
@@ -131,15 +120,26 @@ describe("the environment saved for a workspace", () => {
     ])[0]!;
 
   it("is the one with T3's id where Spinbox knows it", () => {
-    expect(savedEnvironmentId(savedAt("e1", "https://other.example/"), told("e1"))).toBe("e1");
+    expect(savedEnvironmentId(savedAt("e1", "https://w1.agents.example/"), told("e1"))).toBe("e1");
   });
 
   it("is the one paired at its address before Spinbox knows T3's id", () => {
     expect(savedEnvironmentId(savedAt("e1", "https://w1.agents.example/"), told(""))).toBe("e1");
   });
 
+  it("is the one paired at its address, whatever address its server is also at", () => {
+    const catalog = savedAt("e1", { learned: "https://dev.ts.net/" }, "https://w1.agents.example/");
+    expect(savedEnvironmentId(catalog, told("e1"))).toBe("e1");
+  });
+
   it.each([
+    [
+      "one whose server says it is at that address too",
+      savedAt("e1", "https://w2.agents.example/", { learned: "https://w1.agents.example/" }),
+      "",
+    ],
     ["one at another address", savedAt("e1", "https://w2.agents.example/"), ""],
+    ["T3's id at another address", savedAt("e1", "https://w2.agents.example/"), "e1"],
     ["one with another id", savedAt("e2", "https://w1.agents.example/"), "e1"],
     ["nothing", nothingSaved, ""],
   ])("is none where this client saved %s", (_, catalog, environmentId) => {
@@ -264,7 +264,7 @@ describe("opening a Spinbox workspace", () => {
   }
 
   function opener(catalog: EnvironmentCatalogState) {
-    const connect = vi.fn(async (_: ReturnType<typeof pairingInput>) => EnvironmentId.make("e1"));
+    const connect = vi.fn(async (_: { readonly pairingUrl: string }) => EnvironmentId.make("e1"));
     const land = vi.fn(async (_opened: { environmentId: string }, _landing: unknown) => {});
     const open = createSpinboxOpener({
       catalog: async () => catalog,
@@ -294,7 +294,7 @@ describe("opening a Spinbox workspace", () => {
   it("lands in one saved and running without a pairing", async () => {
     const told = { ...env, workspaceId: "w1", environmentId: "e1", state: "ready" };
     const window = page([told], async (w) => url(w));
-    const { open, land } = opener(savedAt("e1", "https://agents.example/"));
+    const { open, land } = opener(savedAt("e1", env.httpBaseUrl));
     await open("w1", { to: "chat", threadId: "t1" });
     expect(window.spinboxPair).not.toHaveBeenCalled();
     expect(landed(land)).toEqual([["e1", { to: "chat", threadId: "t1" }]]);
@@ -315,7 +315,7 @@ describe("opening a Spinbox workspace", () => {
   ])("pairs one saved whose workspace %s", async (_, state) => {
     const told = { ...env, workspaceId: "w1", environmentId: "e1", state };
     const window = page([told], async (w) => url(w));
-    const { open, land } = opener(savedAt("e1", "https://agents.example/"));
+    const { open, land } = opener(savedAt("e1", env.httpBaseUrl));
     await open("w1", { to: "new" });
     expect(window.spinboxPair).toHaveBeenCalledWith("w1");
     expect(landed(land)).toEqual([["e1", { to: "new" }]]);
@@ -326,7 +326,7 @@ describe("opening a Spinbox workspace", () => {
     const window = page([told], async () => {
       throw new Error("dev failed: its disk is full.");
     });
-    const { open, land } = opener(savedAt("e1", "https://agents.example/"));
+    const { open, land } = opener(savedAt("e1", env.httpBaseUrl));
     await open("w1", { to: "new" });
     expect(window.spinboxPair).toHaveBeenCalledWith("w1");
     expect(land).not.toHaveBeenCalled();

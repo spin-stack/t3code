@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftId } from "../composerDraftStore";
@@ -43,7 +44,9 @@ describe("the project Spinbox picks a workspace of", () => {
     projectId: "p1",
     ...of,
   });
-  const saved = { isReady: true, entries: new Map([[environmentId, {}]]) };
+  const pairedAt = { _tag: "BearerConnectionProfile", httpBaseUrl: "https://w1.spinbox.invalid/" };
+  const entry = { target: { _tag: "BearerConnectionTarget" }, profile: Option.some(pairedAt) };
+  const saved = { isReady: true, entries: new Map([[environmentId, entry]]) };
   const catalog = saved as unknown as EnvironmentCatalogState;
 
   it("is the one whose checkout the draft is in", () => {

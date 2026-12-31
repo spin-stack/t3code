@@ -142,7 +142,6 @@ function differentMachineError(label: string) {
     ...translatableDetail(
       msg`That address reaches ${{ host: label }}, a different machine. Add it as its own environment instead.`,
     ),
-    failureCause: "environment_replaced",
   });
 }
 

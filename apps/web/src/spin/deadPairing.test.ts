@@ -3,7 +3,11 @@
 // workspace pairs it again then, with nothing for the person to do, and never for a server that only
 // could not be reached.
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import {
+  ConnectionOnboarding,
+  connectionRoutes,
+  routeHttpBaseUrl,
+} from "@t3tools/client-runtime/connection";
 import { createEnvironmentCatalogAtoms } from "@t3tools/client-runtime/state/connections";
 import {
   createRuntimeCommand,
@@ -17,7 +21,10 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { vi } from "vite-plus/test";
 
-import { makeAtomRuntime } from "../../../../packages/client-runtime/testkit/story/Runner";
+import {
+  type ClientStoryState,
+  makeAtomRuntime,
+} from "../../../../packages/client-runtime/testkit/story/Runner";
 import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
@@ -35,8 +42,15 @@ const workspace = Story.Host.define("env-w1", {
   dpopEnabled: true,
 });
 
-/** The page framing the client: one workspace, running, whose T3 it last heard named told. */
-function framedBy(told = "env-w1") {
+/** Another workspace of the person's. */
+const other = Story.Host.define("env-w2", {
+  label: "w2",
+  httpBaseUrl: "https://w2.spinbox.invalid",
+  dpopEnabled: true,
+});
+
+/** The page framing the client: one workspace, in state, whose T3 it last heard named told. */
+function framedBy(told = "env-w1", state = "ready") {
   let codes = 0;
   const window = Object.assign(new EventTarget(), {
     spinboxEnvironments: [
@@ -44,7 +58,7 @@ function framedBy(told = "env-w1") {
         workspaceId: "w1",
         environmentId: told,
         label: "dev",
-        state: "ready",
+        state,
         httpBaseUrl: address,
         wsBaseUrl: "wss://w1.spinbox.invalid",
         dir: "/workspace/dev",
@@ -61,10 +75,11 @@ function framedBy(told = "env-w1") {
 const story = Story.make({
   name: "a pairing the workspace's T3 no longer takes",
   connection: { directDpopWebSocketHeaders: carriesSocketHeaders },
-  hosts: [workspace],
+  hosts: [workspace, other],
 });
 
 const paired = [Client.pair(workspace), Client.awaitConnected(workspace)];
+const otherPaired = [Client.pair(other), Client.awaitConnected(other)];
 
 /** The saved token is past its time: the next connection renews it at /oauth/token. */
 const ranOut = Auth.seedDirectDpop(workspace, { accessToken: "ran-out", expiresInMs: 0 });
@@ -179,6 +194,14 @@ const onlySaved = (id: string) =>
     ),
   );
 
+/** Each environment this client has saved, with the addresses it has for it. */
+const addressesSaved = (state: ClientStoryState) =>
+  Effect.map(SubscriptionRef.get(state.registry().entries), (saved) =>
+    Object.fromEntries(
+      [...saved].map(([id, entry]) => [id, connectionRoutes(entry).map(routeHttpBaseUrl)]),
+    ),
+  );
+
 /** Five minutes, in which a client that cannot reach its server tries again and again. */
 const fiveMinutes = Array.from({ length: 300 }, () => Story.advance("1 second"));
 
@@ -239,6 +262,109 @@ describe("opening a workspace whose T3 no longer takes the saved pairing", () =>
         expect(landed.at(-1)).toEqual(["env-new", "chat"]);
         expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1"]);
       }),
+    );
+  });
+});
+
+// Opening a workspace that is asleep pairs it, whatever was saved: the same server, or a new one.
+describe("opening a workspace that is asleep", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect.each([
+    ["the server it had", "env-w1", "env-w1"],
+    ["a new server, the page telling the id before", "env-new", "env-w1"],
+    ["a new server, the page telling none", "env-new", ""],
+    ["a new server, the page telling its id", "env-new", "env-new"],
+  ] as const)("pairs it with %s", ([, answers, told]) => {
+    const window = framedBy(told, "asleep");
+    return story(
+      ...paired,
+      Auth.setIdentity(workspace, answers),
+      Client.restart(),
+      opens(CHAT),
+      page("the page is told it is open", () => {
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
+      }),
+      connected(answers),
+      onlySaved(answers),
+    );
+  });
+});
+
+// What a workspace is saved as is its address: the id the page tells, or its server answers, can be
+// the one another workspace was saved with, and never opens it as that one, or adds it to it.
+describe("a workspace with the id another one is saved with", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect.each(["asleep", "ready"])(
+    "is saved as its own where only the page says so: %s",
+    (at) => {
+      const window = framedBy("env-w2", at);
+      const landed: Array<[string, Landing["to"]]> = [];
+      return story(
+        ...otherPaired,
+        opens(CHAT, landed),
+        page("the page is told it is open", () => {
+          expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
+        }),
+        connected("env-w1"),
+        Story.do("each has its own address, and it landed in its own", (state) =>
+          Effect.map(addressesSaved(state), (saved) => {
+            expect(landed).toEqual([["env-w1", "chat"]]);
+            expect(saved).toEqual({
+              "env-w1": ["https://w1.spinbox.invalid/"],
+              "env-w2": ["https://w2.spinbox.invalid/"],
+            });
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect.each([
+    ["never paired, asleep, told the other's id", [], "asleep", "env-w2"],
+    ["never paired, asleep, told no id", [], "asleep", ""],
+    ["never paired, asleep, told its own id", [], "asleep", "env-w1"],
+    ["never paired, running, told the other's id", [], "ready", "env-w2"],
+    ["paired before, asleep, told the other's id", paired, "asleep", "env-w2"],
+    ["paired before, running, told the id it had", paired, "ready", "env-w1"],
+  ] as const)("is refused where its server says so: %s", ([, before, at, told]) => {
+    const window = framedBy(told, at);
+    let addresses: unknown;
+    let credentials: unknown;
+    const codesSpent = (state: ClientStoryState) =>
+      state.host(workspace).httpRequests.filter((r) => r.pathname === "/oauth/token").length;
+    let spent = 0;
+    return story(
+      ...before,
+      ...otherPaired,
+      Auth.setIdentity(workspace, "env-w2"),
+      Client.restart(),
+      Story.do("what is saved before", (state) =>
+        Effect.map(addressesSaved(state), (saved) => {
+          addresses = saved;
+          credentials = [...state.storage.credentials];
+          spent = codesSpent(state);
+        }),
+      ),
+      opens(CHAT),
+      page("the page is told why", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual([
+          "w1",
+          expect.stringContaining("That address claims to be w2, which is already saved."),
+        ]);
+      }),
+      ...fiveMinutes,
+      Story.do("all that was saved is as it was, and the page's code was not spent", (state) =>
+        Effect.map(addressesSaved(state), (saved) => {
+          expect(saved).toEqual(addresses);
+          expect(saved["env-w2"]).toEqual(["https://w2.spinbox.invalid/"]);
+          expect([...state.storage.credentials]).toEqual(credentials);
+          expect(state.storage.ownedDataCleared).toEqual([]);
+          expect(codesSpent(state)).toBe(spent);
+        }),
+      ),
     );
   });
 });

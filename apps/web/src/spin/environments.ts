@@ -4,8 +4,10 @@
 // saved for a workspace the page no longer tells, or for a server it no longer has, is forgotten.
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type ConnectionAttemptError,
+  connectionRoutes,
   isHostCredentialRefusal,
+  isLearned,
+  routeHttpBaseUrl,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -170,52 +172,42 @@ function toldEnvironment(workspaceId: string): Promise<SpinboxEnvironment> {
   });
 }
 
-/** What registerPairing is asked for an environment Spinbox answered with pairingUrl for. */
-export function pairingInput(environment: SpinboxEnvironment, pairingUrl: string) {
-  return {
-    pairingUrl,
-    ...(environment.environmentId
-      ? { expectedEnvironmentId: environment.environmentId as EnvironmentId }
-      : {}),
-  };
-}
-
 // T3 saves the address it paired at in its own form: a trailing slash the page's has not.
-function sameBase(a: string, b: string): boolean {
+function sameBase(a: string | null, b: string): boolean {
   try {
-    return new URL(a).href === new URL(b).href;
+    return a !== null && new URL(a).href === new URL(b).href;
   } catch {
     return false;
   }
 }
 
 /**
- * savedEnvironmentId is the environment this client saved for a workspace: the one with T3's id
- * where Spinbox knows it, else the one paired at the workspace's address.
+ * savedEnvironmentId is the environment this client paired at a workspace's address, with T3's id
+ * where the page told one. The id alone names none: it can be the one another workspace has.
  */
 export function savedEnvironmentId(
   catalog: EnvironmentCatalogState,
   environment: SpinboxEnvironment,
 ): EnvironmentId | undefined {
-  if (environment.environmentId !== "") {
-    const id = environment.environmentId as EnvironmentId;
-    return catalog.entries.has(id) ? id : undefined;
-  }
-  return environmentIdsAt(catalog, environment)[0];
+  const told = environment.environmentId;
+  return environmentIdsAt(catalog, environment).find((id) => told === "" || id === told);
 }
 
-/** Each environment this client paired at the workspace's address, which only its server answers. */
+/**
+ * Each environment this client paired at the workspace's address, which only its server answers.
+ * Not one T3 learned that address for: that is the word of another workspace's server.
+ */
 function environmentIdsAt(
   catalog: EnvironmentCatalogState,
   environment: SpinboxEnvironment,
 ): EnvironmentId[] {
-  return [...catalog.entries].flatMap(([id, entry]) => {
-    const profile = Option.getOrUndefined(entry.profile);
-    return profile?._tag === "BearerConnectionProfile" &&
-      sameBase(profile.httpBaseUrl, environment.httpBaseUrl)
+  return [...catalog.entries].flatMap(([id, entry]) =>
+    connectionRoutes(entry).some(
+      (route) => !isLearned(route) && sameBase(routeHttpBaseUrl(route), environment.httpBaseUrl),
+    )
       ? [id]
-      : [];
-  });
+      : [],
+  );
 }
 
 /** Whether an address is one the page gives a workspace: <workspace>.spinbox.invalid. */
@@ -276,10 +268,6 @@ export function wantsPairing(wanted: SpinboxEnvironment | undefined, saved: bool
   return !saved || wanted.state !== "ready";
 }
 
-/** Whether the address answered as another environment than the one saved or told there. */
-const isAnotherServer = (error: unknown) =>
-  (error as ConnectionAttemptError | null)?.failureCause === "environment_replaced";
-
 /**
  * pairingAnswer is what a saved environment's server says of its pairing: "taken" once connected,
  * "refused" where only a new pairing helps - it refused the token, or another server is there now.
@@ -299,7 +287,10 @@ export async function pairingAnswer(
       const state = Option.getOrUndefined(AsyncResult.value(result));
       const failure = state?.phase === "blocked" ? state.lastFailure : null;
       if (state?.phase === "connected") answer = "taken";
-      else if (failure !== null && (isHostCredentialRefusal(failure) || isAnotherServer(failure))) {
+      else if (
+        failure !== null &&
+        (isHostCredentialRefusal(failure) || failure.failureCause === "environment_replaced")
+      ) {
         answer = "refused";
       }
       return answer !== undefined;
@@ -358,7 +349,7 @@ export function createSpinboxOpener(deps: {
   /** The saved environments, once this client has read them. */
   readonly catalog: () => Promise<EnvironmentCatalogState>;
   /** Pairs as registerPairing does, answering the environment saved. */
-  readonly connect: (input: ReturnType<typeof pairingInput>) => Promise<EnvironmentId>;
+  readonly connect: (input: { readonly pairingUrl: string }) => Promise<EnvironmentId>;
   readonly land: (opened: Opened, landing: SpinboxLanding) => Promise<void>;
   /** What the environment's server says of its pairing (pairingAnswer). */
   readonly answer: (
@@ -375,15 +366,9 @@ export function createSpinboxOpener(deps: {
     // Before the pairing: its connection can be up before T3 answers that it is saved.
     unproven.add(environment.workspaceId);
     const pairingUrl = await window.spinboxPair(environment.workspaceId);
-    const environmentId = await deps
-      .connect(pairingInput(environment, pairingUrl))
-      .catch((error: unknown) => {
-        // The id the page told is older than the server that answered it with this pairing: T3
-        // found another one there, and refused before it spent the code.
-        if (!isAnotherServer(error)) throw error;
-        return deps.connect({ pairingUrl });
-      });
-    return { environmentId, environment, paired: true };
+    // Without the id the page told, which can be old, or another workspace's. T3 goes by the one the
+    // server answers, and refuses one saved at another address before it spends the code.
+    return { environmentId: await deps.connect({ pairingUrl }), environment, paired: true };
   };
   const savedOrPaired = async (workspaceId: string, landing: SpinboxLanding): Promise<Opened> => {
     const environment = await toldEnvironment(workspaceId);
@@ -574,12 +559,15 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();
-  // By T3's id where Spinbox knows it, else as the workspace this client paired under that id.
+  // The workspace this client paired under that id, or the one told with it where it paired none.
   const shown = environmentId as EnvironmentId | undefined;
   const wanted =
     shown &&
-    (environments.find((e) => e.environmentId === shown) ??
-      environments.find((e) => environmentIdsAt(catalog, e).includes(shown)));
+    environments.find((e) =>
+      catalog.entries.has(shown)
+        ? environmentIdsAt(catalog, e).includes(shown)
+        : e.environmentId === shown,
+    );
   const connected = useAtomValue(
     shown && catalog.entries.has(shown) ? environmentCatalog.stateAtom(shown) : NO_CONNECTION,
     (state) => Option.getOrUndefined(AsyncResult.value(state))?.phase === "connected",

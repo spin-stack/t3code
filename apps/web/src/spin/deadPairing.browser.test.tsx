@@ -134,9 +134,15 @@ it("a chat on screen has its workspace paired again when the server ends its ses
   expect(pair.mock.calls).toEqual([["w1"]]);
   expect(server.connected).toBe(1);
 
+  // Another workspace told with the same id, before it: the chat is still the one paired here.
+  const told = window.spinboxEnvironments as Array<Record<string, string>>;
+  const another = { ...told[0], workspaceId: "w0", httpBaseUrl: "https://w0.spinbox.invalid" };
+  window.spinboxEnvironments = [another, ...told];
+  window.dispatchEvent(new Event("spinbox:environments"));
+
   endSession();
   await expect.poll(() => server.connected).toBe(2);
-  expect(pair).toHaveBeenCalledTimes(2);
+  expect(pair.mock.calls).toEqual([["w1"], ["w1"]]);
   await expect.poll(() => opened.mock.calls).toEqual([["w1"], ["w1"]]);
   await expect.element(page.getByText("Disconnect server")).not.toBeInTheDocument();
 
