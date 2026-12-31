@@ -1,6 +1,7 @@
 import { backgroundActivityOverrideSettings } from "@t3tools/client-runtime/provider-advanced";
 import { isProviderUpdateActive } from "@t3tools/client-runtime/provider-update";
 import { SettingsGroup } from "./SettingsGroup";
+import { SHOW_PROVIDER_LOGIN } from "../../spin/providerLogin";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import {
@@ -1082,6 +1083,7 @@ function ProviderInstanceEntry({
     ...setupProps,
     readOnly:
       readOnly ||
+      !SHOW_PROVIDER_LOGIN ||
       codexSetupMode === "managed" ||
       (driver !== "antigravity" && liveProvider?.setup?.canInstall !== true),
   });
@@ -1147,7 +1149,7 @@ function ProviderInstanceEntry({
       canWriteSettings={canWriteSettings}
       projectOverride={projectOverride}
       secretSources={secretSources}
-      account={account}
+      account={SHOW_PROVIDER_LOGIN ? account : () => null}
       managedRuntime={
         codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields
@@ -1175,7 +1177,9 @@ function ProviderInstanceEntry({
       programActions={programActions}
       onRunUpdate={onRunUpdate}
       onAcceptUrlAuth={
-        readOnly ? undefined : (action) => actions.acceptUrlAuthentication(instanceId, action)
+        readOnly || !SHOW_PROVIDER_LOGIN
+          ? undefined
+          : (action) => actions.acceptUrlAuthentication(instanceId, action)
       }
       onHiddenModelsChange={(next, affectedModels) => {
         const hidden = new Set(next);
