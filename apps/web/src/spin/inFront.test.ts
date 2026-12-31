@@ -23,10 +23,12 @@ const B = EnvironmentId.make("b");
 describe("what each environment's server is told of the client", () => {
   let visibilityState: "visible" | "hidden";
   let reports: ClientActivityReportInput[];
+  let storage: Map<string, string>;
 
   beforeEach(() => {
     visibilityState = "visible";
     reports = [];
+    storage = new Map();
     const target = new EventTarget();
     vi.stubGlobal("document", {
       addEventListener: target.addEventListener.bind(target),
@@ -49,7 +51,10 @@ describe("what each environment's server is told of the client", () => {
       vi.stubGlobal("window", {
         addEventListener: target.addEventListener.bind(target),
         removeEventListener: target.removeEventListener.bind(target),
-        localStorage: { getItem: () => "client", setItem: () => undefined },
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => void storage.set(key, value),
+        },
         ...(page.framed ? { spinboxPair: async () => "" } : {}),
       });
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
@@ -102,6 +107,32 @@ describe("what each environment's server is told of the client", () => {
       visibilityState = "hidden";
       yield* start({ framed: false });
       expect(yield* said).toEqual(["a background focused", "b background focused"]);
+    }),
+  );
+
+  /** The id each server has the client by, in a client opened now and closed. */
+  const ids = (page: { readonly framed: boolean }) =>
+    Effect.gen(function* () {
+      yield* start(page);
+      yield* TestClock.adjust("1 second");
+      const told = new Map(reports.splice(0).map((r) => [r.environmentId, r.clientId]));
+      return [told.get(A), told.get(B)];
+    }).pipe(Effect.scoped);
+
+  it.effect("framed by Spinbox, each has the client by an id of its own, kept over a reload", () =>
+    Effect.gen(function* () {
+      const [a, b] = yield* ids({ framed: true });
+      expect(a).toBeTruthy();
+      expect(b).toBeTruthy();
+      expect(a).not.toBe(b);
+      expect(yield* ids({ framed: true })).toEqual([a, b]);
+    }),
+  );
+
+  it.effect("outside Spinbox, they all have the client by one id, kept over a reload", () =>
+    Effect.gen(function* () {
+      storage.set("t3.backgroundActivity.clientId", "saved");
+      expect(yield* ids({ framed: false })).toEqual(["saved", "saved"]);
     }),
   );
 });
