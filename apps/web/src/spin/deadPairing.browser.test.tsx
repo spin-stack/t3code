@@ -1,8 +1,22 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+  connectionRoutes,
+  routeHttpBaseUrl,
+} from "@t3tools/client-runtime/connection";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -10,8 +24,11 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform takes seconds; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ENVIRONMENT_ID,
   type FakeDriver,
@@ -38,6 +55,9 @@ const pair = vi.hoisted(() => {
   window.spinboxPair = asked;
   return asked;
 });
+
+/** Another workspace's address, which the server says it is at too, as T3 has a server say. */
+const REPORTED = "https://w0.spinbox.invalid";
 
 // The socket is the only fake layer: a server that refuses a session it ended, and closes sockets.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -73,7 +93,18 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
       );
       return Effect.map(fakeDriver.connect(entry), (lease) => ({
         ...lease,
-        session: { ...lease.session, closed },
+        session: {
+          ...lease.session,
+          closed,
+          subscribeServerConfig: () =>
+            lease.session.subscribeServerConfig().pipe(
+              Stream.map((event) => {
+                if (event.type !== "snapshot") return event;
+                const directEndpoints = [{ kind: "tailnet" as const, httpBaseUrl: REPORTED }];
+                return { ...event, config: { ...event.config, directEndpoints } };
+              }),
+            ),
+        },
       }));
     });
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }) };
@@ -84,27 +115,73 @@ const endSession = () => {
   for (const drop of server.drop.splice(0)) drop();
 };
 
-it("a chat on screen has its workspace paired again when the server ends its session, a few times at most", async () => {
-  await using stack = new AsyncDisposableStack();
+/** The environments as saved: the client shows only those of a workspace the page tells. */
+const saved = () =>
+  Option.getOrUndefined(AsyncResult.value(appAtomRegistry.get(environmentCatalog.catalogAtom)))
+    ?.entries ?? new Map<EnvironmentId, never>();
+
+/** Each address saved for an environment. */
+const addresses = (environmentId: string) => {
+  const entry = saved().get(EnvironmentId.make(environmentId));
+  return entry && connectionRoutes(entry).map(routeHttpBaseUrl);
+};
+
+/** Saves an environment at an address, as a pairing does. */
+const save = async (environmentId: string, httpBaseUrl: string) => {
+  const named = { environmentId: EnvironmentId.make(environmentId), label: environmentId };
+  const connectionId = `${environmentId} at ${httpBaseUrl}`;
+  const registration = new BearerConnectionRegistration({
+    target: new BearerConnectionTarget({ ...named, connectionId }),
+    profile: new BearerConnectionProfile({
+      ...named,
+      connectionId,
+      httpBaseUrl,
+      wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+    }),
+    credential: new BearerConnectionCredential({ token: "session" }),
+  });
+  await runAtomCommand(appAtomRegistry, environmentCatalog.register, registration);
+};
+
+/**
+ * Opens a chat of the workspace the page tells as workspaceId, whose T3 is the fake one. Each test
+ * has a workspace of its own: what a chat asked for by itself is counted while the client is open.
+ */
+async function openChat(workspaceId: string) {
+  const stack = new AsyncDisposableStack();
+  Object.assign(server, {
+    revoked: false,
+    refusesAll: false,
+    refused: 0,
+    connected: 0,
+
+    drop: [],
+  });
   const opened = vi.fn<(workspaceId: string, error?: string) => void>();
   stack.use(stubGlobal("spinboxOpened", opened));
-  stack.use(
-    stubGlobal("spinboxEnvironments", [
-      {
-        workspaceId: "w1",
-        environmentId: ENVIRONMENT_ID,
-        label: "ledger",
-        state: "ready",
-        httpBaseUrl: window.location.origin,
-        wsBaseUrl: window.location.origin.replace(/^http/, "ws"),
-        dir: "/workspace/render",
-      },
-    ]),
-  );
-  window.dispatchEvent(new Event("spinbox:environments"));
+  stack.use(stubGlobal("spinboxEnvironments", []));
+  const workspace = {
+    workspaceId,
+    environmentId: ENVIRONMENT_ID,
+    label: "ledger",
+    state: "ready",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: window.location.origin.replace(/^http/, "ws"),
+    dir: "/workspace/render",
+  };
+  const tell = (...told: unknown[]) => {
+    window.spinboxEnvironments = told;
+    window.dispatchEvent(new Event("spinbox:environments"));
+  };
+  tell(workspace);
   const thread = threadWithHistory("dead-pairing", 1);
   const environment = installFakeEnvironment([thread]);
   stack.defer(() => environment[Symbol.dispose]());
+  stack.defer(async () => {
+    for (const id of saved().keys()) {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id);
+    }
+  });
   const served = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -131,19 +208,37 @@ it("a chat on screen has its workspace paired again when the server ends its ses
   container.style.cssText = "height: 800px; width: 1280px;";
   stack.use(await render(<AppRoot router={router} />, { container, router: false }));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  expect(pair.mock.calls).toEqual([["w1"]]);
+  await expect.poll(() => opened.mock.calls).toEqual([[workspaceId]]);
+  pair.mockClear();
+  opened.mockClear();
+  /** Opens the chat as the page asks, which is the person's doing. */
+  const openIt = () =>
+    window.dispatchEvent(
+      new CustomEvent("spinbox:open", { detail: { workspaceId, thread: thread.id } }),
+    );
+  return {
+    opened,
+    workspace,
+    tell,
+    thread,
+    router,
+    openIt,
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it("a chat on screen has its workspace paired again when the server ends its session, a few times at most", async () => {
+  await using app = await openChat("w1");
+  const { opened, workspace, tell, thread, openIt } = app;
   expect(server.connected).toBe(1);
 
   // Another workspace told with the same id, before it: the chat is still the one paired here.
-  const told = window.spinboxEnvironments as Array<Record<string, string>>;
-  const another = { ...told[0], workspaceId: "w0", httpBaseUrl: "https://w0.spinbox.invalid" };
-  window.spinboxEnvironments = [another, ...told];
-  window.dispatchEvent(new Event("spinbox:environments"));
+  tell({ ...workspace, workspaceId: "w0", httpBaseUrl: REPORTED }, workspace);
 
   endSession();
   await expect.poll(() => server.connected).toBe(2);
-  expect(pair.mock.calls).toEqual([["w1"], ["w1"]]);
-  await expect.poll(() => opened.mock.calls).toEqual([["w1"], ["w1"]]);
+  expect(pair.mock.calls).toEqual([["w1"]]);
+  await expect.poll(() => opened.mock.calls).toEqual([["w1"]]);
   await expect.element(page.getByText("Disconnect server")).not.toBeInTheDocument();
 
   // Refused with the new pairing too: the chat says why, and nothing more is asked for.
@@ -155,33 +250,56 @@ it("a chat on screen has its workspace paired again when the server ends its ses
     .element(page.getByText("This device's access to ledger was revoked").first())
     .toBeVisible();
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  expect(pair).toHaveBeenCalledTimes(3);
+  expect(pair).toHaveBeenCalledTimes(2);
   expect(server.refused).toBe(2);
 
   // Opening it again is the person's to do, and pairs it again.
-  const openIt = () =>
-    window.dispatchEvent(
-      new CustomEvent("spinbox:open", { detail: { workspaceId: "w1", thread: thread.id } }),
-    );
   const revoked = page.getByText("This device's access to ledger was revoked").first();
   server.refusesAll = false;
   openIt();
   await expect.poll(() => server.connected).toBe(3);
-  expect(pair).toHaveBeenCalledTimes(4);
+  expect(pair).toHaveBeenCalledTimes(3);
   await expect.element(revoked).not.toBeInTheDocument();
 
   // The server takes each new pairing and ends its session again. The chat asked twice by itself
   // above: it asks a third time, and then says why.
   endSession();
   await expect.poll(() => server.connected).toBe(4);
-  expect(pair).toHaveBeenCalledTimes(5);
+  expect(pair).toHaveBeenCalledTimes(4);
   await expect.element(revoked).not.toBeInTheDocument();
   endSession();
   await expect.element(revoked).toBeVisible();
-  expect(pair).toHaveBeenCalledTimes(5);
+  expect(pair).toHaveBeenCalledTimes(4);
   expect(server.connected).toBe(4);
 
   openIt();
   await expect.poll(() => server.connected).toBe(5);
-  expect(pair).toHaveBeenCalledTimes(6);
+  expect(pair).toHaveBeenCalledTimes(5);
+  // Its server said on each connection that it is at another address too: only this one was paired.
+  expect(addresses(ENVIRONMENT_ID)).toEqual([`${window.location.origin}/`]);
+});
+
+it("an opened workspace's older pairings are forgotten there, not at another address, nor where words wait", async () => {
+  await using app = await openChat("w2");
+  const here = `${window.location.origin}/`;
+  // First, so that it has been passed over once the others are gone.
+  await save("before-with-words", here);
+  await save("before", here);
+  await save("before-with-another-address", here);
+  await save("before-with-another-address", "https://elsewhere.example/");
+  useComposerDraftStore
+    .getState()
+    .setPrompt(
+      scopeThreadRef(EnvironmentId.make("before-with-words"), ThreadId.make("chat")),
+      "Make refunds idempotent",
+    );
+
+  app.openIt();
+  await expect.poll(() => addresses("before")).toBeUndefined();
+  await expect
+    .poll(() => addresses("before-with-another-address"))
+    .toEqual(["https://elsewhere.example/"]);
+  expect(addresses("before-with-words")).toEqual([here]);
+  expect(addresses(ENVIRONMENT_ID)).toEqual([here]);
+  expect(pair).not.toHaveBeenCalled();
 });

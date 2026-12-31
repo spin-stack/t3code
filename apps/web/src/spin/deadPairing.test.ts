@@ -75,9 +75,12 @@ function framedBy(told = "env-w1", state = "ready") {
   return window;
 }
 
+/** The connection as the client makes it where Spinbox frames it (connection/runtime.ts). */
+const connection = { directDpopWebSocketHeaders: carriesSocketHeaders, learnsRoutes: false };
+
 const story = Story.make({
   name: "a pairing the workspace's T3 no longer takes",
-  connection: { directDpopWebSocketHeaders: carriesSocketHeaders },
+  connection,
   hosts: [workspace, other, elsewhere],
 });
 
@@ -197,6 +200,14 @@ const onlySaved = (id: string) =>
       Stream.runHead,
     ),
   );
+
+/** Why a workspace that answers with the id of another one is not opened. */
+const REFUSED = expect.stringContaining("That address claims to be w2, which is already saved.");
+
+/** The other workspace's server says it is also at this one's address. */
+const reportsAddress = Connection.pushDiscovery(other, {
+  directEndpoints: [{ kind: "tailnet", httpBaseUrl: address }],
+});
 
 /** Each environment this client has saved, with the addresses it has for it. */
 const addressesSaved = (state: ClientStoryState) =>
@@ -368,6 +379,7 @@ describe("a workspace with the id another one is saved with", () => {
     ["paired before, running, told the id it had", paired, "ready", "env-w1"],
   ] as const)("is refused where its server says so: %s", ([, before, at, told]) => {
     const window = framedBy(told, at);
+    const landed: Array<[string, Landing["to"]]> = [];
     let addresses: unknown;
     let credentials: unknown;
     const codesSpent = (state: ClientStoryState) =>
@@ -376,6 +388,8 @@ describe("a workspace with the id another one is saved with", () => {
     return story(
       ...before,
       ...otherPaired,
+      reportsAddress,
+      ...fiveMinutes,
       Auth.setIdentity(workspace, "env-w2"),
       Client.restart(),
       Story.do("what is saved before", (state) =>
@@ -385,17 +399,20 @@ describe("a workspace with the id another one is saved with", () => {
           spent = codesSpent(state);
         }),
       ),
-      opens(CHAT),
+      opens(CHAT, landed),
       page("the page is told why", () => {
         expect(window.spinboxPair).toHaveBeenCalledTimes(1);
-        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual([
-          "w1",
-          expect.stringContaining("That address claims to be w2, which is already saved."),
-        ]);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1", REFUSED]);
       }),
       ...fiveMinutes,
-      Story.do("all that was saved is as it was, and the page's code was not spent", (state) =>
+      opens(CHAT, landed),
+      page("and told so again, opening it again", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(2);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1", REFUSED]);
+      }),
+      Story.do("all that was saved is as it was, and no code of the page's was spent", (state) =>
         Effect.map(addressesSaved(state), (saved) => {
+          expect(landed.map(([id]) => id)).not.toContain("env-w2");
           expect(saved).toEqual(addresses);
           expect(saved["env-w2"]).toEqual(["https://w2.spinbox.invalid/"]);
           expect([...state.storage.credentials]).toEqual(credentials);
@@ -403,6 +420,91 @@ describe("a workspace with the id another one is saved with", () => {
           expect(codesSpent(state)).toBe(spent);
         }),
       ),
+    );
+  });
+});
+
+// An environment's addresses are the ones paired through the page: a server that says it is at
+// another one, as T3 has them say, adds none.
+describe("a server that says it is at another workspace's address", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const onlyItsOwn = (state: ClientStoryState) =>
+    Effect.map(addressesSaved(state), (saved) => {
+      expect(saved).toEqual({ "env-w2": ["https://w2.spinbox.invalid/"] });
+    });
+
+  it.effect.each(["asleep", "ready"])("adds it to none while that one is paired: %s", (at) => {
+    const window = framedBy("env-w2", at);
+    let reports = 0;
+    const report = (state: ClientStoryState) =>
+      state.host(other).pushServerConfig({
+        version: 1,
+        type: "discoveryUpdated",
+        payload: {
+          directEndpoints: [
+            { kind: "tailnet", httpBaseUrl: address },
+            { kind: "tailnet", httpBaseUrl: `https://r${++reports}.example.ts.net` },
+          ],
+        },
+      });
+    return story(
+      ...otherPaired,
+      Auth.setIdentity(workspace, "env-w2"),
+      Story.do("it says so at each step of the pairing", (state) => {
+        const host = state.host(workspace);
+        window.spinboxPair.mockImplementation(async () => {
+          report(state);
+          return `${address}/pair#token=code`;
+        });
+        host.setHttpHandler("/.well-known/t3/environment", () => {
+          report(state);
+          // The client hears it before this answers.
+          return Effect.yieldNow.pipe(
+            Effect.repeat({ times: 100 }),
+            Effect.map(() => Response.json(host.descriptor)),
+          );
+        });
+      }),
+      opens(CHAT),
+      page("the page is told why", () => {
+        expect(reports).toBeGreaterThan(1);
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1", REFUSED]]);
+      }),
+      ...fiveMinutes,
+      Story.do("it has its own address, and the code was not spent", (state) => {
+        expect(state.host(workspace).httpRequests.map((r) => r.pathname)).not.toContain(
+          "/oauth/token",
+        );
+        return onlyItsOwn(state);
+      }),
+    );
+  });
+
+  it.effect("has it taken from what an earlier client saved", () => {
+    const window = framedBy("env-w2");
+    return story(
+      ...otherPaired,
+      Story.do("a client that learned addresses", (state) =>
+        state.restart({ ...connection, learnsRoutes: true }),
+      ),
+      Client.awaitConnected(other),
+      reportsAddress,
+      Story.do("saved it", (state) =>
+        SubscriptionRef.changes(state.registry().entries).pipe(
+          Stream.filter((saved) => connectionRoutes(saved.get(other.environmentId)!).length === 2),
+          Stream.runHead,
+        ),
+      ),
+      Client.restart(),
+      Client.awaitConnected(other),
+      Story.do("it has its own address", onlyItsOwn),
+      Auth.setIdentity(workspace, "env-w2"),
+      opens(CHAT),
+      page("the page is told why", () => {
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1", REFUSED]]);
+      }),
+      Story.do("it still has its own alone", onlyItsOwn),
     );
   });
 });
