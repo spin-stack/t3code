@@ -8,13 +8,15 @@ import {
   connectionRoutes,
   routeHttpBaseUrl,
 } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -27,13 +29,16 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
+import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
+  PROJECT_ID,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
@@ -380,4 +385,47 @@ it("a chat the person comes to has its workspace connected then, not when the cl
   await expect.poll(() => server.connected, { timeout: 2_000 }).toBe(2);
   await expect.element(page.getByText(`Answer 0 for ${app.second.id}.`)).toBeVisible();
   expect(pair).not.toHaveBeenCalled();
+});
+
+it("only the workspace of the chat on screen is told that the client is in front", async () => {
+  const said = new Map<EnvironmentId, ClientActivityReportInput>();
+  using _reports = answerRpc(
+    WS_METHODS.serverReportClientActivity,
+    (report: ClientActivityReportInput, environmentId) =>
+      Effect.sync(() => void said.set(environmentId, report)),
+  );
+  const told = () =>
+    [...said].flatMap(([environmentId, { visible, focused, appState }]) =>
+      visible || focused || appState === "active" ? [environmentId] : [],
+    );
+  await using app = await openChat("w7");
+  const { router, thread, second } = app;
+  const other = EnvironmentId.make("other");
+  const elsewhere = "https://other.example";
+  app.tell(app.workspace, {
+    ...app.workspace,
+    workspaceId: "w7-other",
+    environmentId: other,
+    httpBaseUrl: elsewhere,
+  });
+  await save(other, elsewhere);
+  await expect.poll(() => said.size).toBe(2);
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+
+  await router.navigate({ to: `/${other}/${second.id}` });
+  await expect.poll(told).toEqual([other]);
+  // A new thread, which has no address of its workspace's.
+  await createNewThreadHandler(router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+  await router.navigate({ to: `/${other}/${thread.id}` });
+  await expect.poll(told).toEqual([other]);
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.poll(told).toEqual([]);
+  visibility.mockRestore();
+  focus.mockRestore();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.poll(told).toEqual([other]);
 });
