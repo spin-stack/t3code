@@ -9,6 +9,7 @@ import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { SpinboxHome } from "../spin/home";
 import { SPINBOX_WITHOUT_PRIMARY } from "../spin/noPrimary";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -36,14 +37,7 @@ export function HostedEmptyState() {
         </WorkspacePageHeader>
 
         {SPINBOX_WITHOUT_PRIMARY ? (
-          <Empty className="flex-1">
-            <EmptyHeader>
-              <EmptyTitle>No chat open</EmptyTitle>
-              <EmptyDescription>
-                Open a chat from the list, or start a new thread in one of your projects.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <SpinboxHome />
         ) : (
           <Empty className="flex-1">
             <EmptyHeader>
