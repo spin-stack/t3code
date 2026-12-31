@@ -68,3 +68,7 @@ export function withOwnParents(
     }).pipe(Atom.withLabel(`spinbox-own-parents:${environmentId}`));
   });
 }
+
+/** Where what one environment is told of the client is stored: framed, each has a place of its own. */
+export const ownKey = (key: string, environmentId: EnvironmentId): string =>
+  framed() ? `${key}:${environmentId}` : key;
