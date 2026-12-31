@@ -14,6 +14,7 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
+import { useInFront } from "../spin/inFront";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import {
@@ -157,7 +158,9 @@ function SettingsContentLayout() {
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
-  const { search, environment } = useSettingsScope();
+  const { search, environment, scope } = useSettingsScope();
+  // Spinbox: the workspace the page is about is in front while it is open, not the chat's behind it.
+  useInFront(scope.kind === "all" ? undefined : environment?.environmentId, "settings");
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
