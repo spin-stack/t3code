@@ -339,9 +339,6 @@ const opening = new Map<string, Promise<Opened>>();
 // server refusing that one too is for the chat's own banner to say: the chat asks for no more.
 const unproven = new Set<string>();
 
-/** As long as this client is open: the longest a timer runs. */
-const whileOpen = 2 ** 31 - 1;
-
 /**
  * createSpinboxOpener opens Spinbox workspaces: each paired where this client has not saved it or
  * it is not ready, then the landing shown, and the page told how it went (window.spinboxOpened).
@@ -424,6 +421,7 @@ export function createSpinboxOpener(deps: {
       if (error === undefined) window.spinboxOpened?.(workspaceId);
       else window.spinboxOpened?.(workspaceId, error);
     };
+    let left = () => false;
     try {
       const opened = await shared(workspaceId, () => savedOrPaired(workspaceId, landing));
       const land = async (at: Opened) => {
@@ -436,9 +434,14 @@ export function createSpinboxOpener(deps: {
         void forgetReplaced(opened);
         return opened;
       }
-      // A caller that starts something there waits for the server to say, but not on a dead network.
-      const answer = deps.answer(opened.environmentId, landing.to === "here" ? 30_000 : whileOpen);
-      let left = () => false;
+      // A server that does not answer is waited on while its chat is on screen. A caller that starts
+      // something there waits once: not on a dead network.
+      const answer = (async () => {
+        for (;;) {
+          const said = await deps.answer(opened.environmentId, 30_000);
+          if (said !== undefined || landing.to === "here" || left()) return said;
+        }
+      })();
       // What is saved shows before its server answers; a new chat may wait for that server.
       if ((await Promise.race([answer, landed])) !== "refused") {
         await landed;
@@ -461,6 +464,7 @@ export function createSpinboxOpener(deps: {
       void forgetReplaced(again);
       return again;
     } catch (error) {
+      left = () => true;
       const why = failed(error);
       tell(why.error);
       return why;

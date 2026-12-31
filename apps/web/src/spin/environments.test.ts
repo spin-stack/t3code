@@ -1,15 +1,21 @@
 import {
   BearerConnectionProfile,
   BearerConnectionTarget,
+  ConnectionBlockedError,
+  type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createSpinboxForgetter,
   createSpinboxOpener,
+  pairingAnswer,
   readOpening,
   readSpinboxEnvironments,
   savedEnvironmentId,
@@ -251,6 +257,7 @@ describe("what the page asks to open", () => {
 describe("opening a Spinbox workspace", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   function page(environments: unknown[], pair: (workspaceId: string) => Promise<string>) {
@@ -299,6 +306,68 @@ describe("opening a Spinbox workspace", () => {
     expect(window.spinboxPair).not.toHaveBeenCalled();
     expect(landed(land)).toEqual([["e1", { to: "chat", threadId: "t1" }]]);
     expect(window.spinboxOpened.mock.calls).toEqual([["w1"]]);
+  });
+
+  describe("whose server does not answer", () => {
+    /** Opens a chat of it, saved and running, and is ten minutes on. */
+    async function waiting() {
+      vi.useFakeTimers();
+      const window = page([{ ...env, workspaceId: "w1", state: "ready" }], async (w) => url(w));
+      const registry = AtomRegistry.make();
+      const connection = Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+        AsyncResult.initial(),
+      );
+      const at = { onScreen: true };
+      const open = createSpinboxOpener({
+        catalog: async () => savedAt("e1", env.httpBaseUrl),
+        connect: async () => EnvironmentId.make("e1"),
+        land: async () => {},
+        answer: (_, withinMs) => pairingAnswer(registry, connection, withinMs),
+        onScreen: () => at.onScreen,
+        forget: async () => {},
+      });
+      const ended = vi.fn();
+      void open("w1", { to: "chat", threadId: "t1" }).then(ended);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(ended).not.toHaveBeenCalled();
+      return { window, ended, at, registry, connection };
+    }
+
+    it("waits on it no longer than its chat is on screen", async () => {
+      const { window, ended, at } = await waiting();
+      at.onScreen = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(window.spinboxPair).not.toHaveBeenCalled();
+    });
+
+    it("pairs it again where it refuses the pairing at last", async () => {
+      const { window, ended, registry, connection } = await waiting();
+      const refused = new ConnectionBlockedError({
+        reason: "authentication",
+        detail: "This session was revoked.",
+        hop: "server",
+        via: "direct",
+        failureCause: "session_revoked",
+      });
+      registry.set(
+        connection,
+        AsyncResult.success({
+          desired: true,
+          network: "online",
+          phase: "blocked",
+          stage: null,
+          attempt: 1,
+          generation: 0,
+          lastFailure: refused,
+          retryAt: null,
+          refusedRouteIds: [],
+        } satisfies SupervisorConnectionState),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(window.spinboxPair.mock.calls).toEqual([["w1"]]);
+      expect(ended).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("lands on a chat in the environment it paired, which the page need not know", async () => {
