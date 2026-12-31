@@ -7,11 +7,22 @@ import {
   BearerConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { KeybindingRule } from "@t3tools/contracts/keybindings";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,6 +32,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform takes seconds; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { startThreadNotifications } from "~/components/ThreadNotificationCoordinator";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -34,31 +46,77 @@ import {
 } from "../../test/fakeEnvironment";
 import { render, stubGlobal } from "../../test/render";
 
-/** The other workspace's server: what it binds keys to. */
-const other = vi.hoisted(() => ({ keybindings: [] as KeybindingRule[] }));
+/** The other workspace's server: what it binds keys to, its own chat, and when that asks for approval. */
+const other = vi.hoisted(() => ({
+  keybindings: [] as KeybindingRule[],
+  chat: undefined as ThreadId | undefined,
+  asked: Promise.withResolvers<void>(),
+}));
 const OTHER = EnvironmentId.make("environment-other");
+const REQUEST = {
+  id: RuntimeRequestId.make("own-request"),
+  kind: "command",
+  createdAt: DateTime.makeUnsafe("2026-03-17T19:12:28.000Z"),
+} as const;
 
 // Whether Spinbox frames the client is read as it loads (noPrimary.ts), so before any import.
 vi.hoisted(() => {
   window.spinboxPair = () => Promise.reject(new Error("no pairing"));
 });
 
-// The socket is the only fake layer: both workspaces have the same chats, each its own key bindings.
+// The socket is the only fake layer: two servers with the same chats, but for what other says.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
+  /** What a server says of its chats: other.chat is on the other alone, which has no more. */
+  const shellOf = (
+    environmentId: EnvironmentId,
+    items: Stream.Stream<OrchestrationV2ShellStreamItem>,
+  ) => {
+    let asking: OrchestrationV2ThreadShell | undefined;
+    const own = Stream.map(items, (item) => {
+      if (item.kind !== "snapshot") return item;
+      const { threads } = item.snapshot;
+      asking = threads.find(({ id }) => id === other.chat);
+      const theirs = threads.filter((thread) => thread === asking);
+      const ours = threads.filter((thread) => thread !== asking);
+      const snapshot = { ...item.snapshot, threads: environmentId === OTHER ? theirs : ours };
+      return { ...item, snapshot };
+    });
+    if (environmentId !== OTHER || other.chat === undefined) return own;
+    const asks = Effect.map(
+      Effect.promise(() => other.asked.promise),
+      (): OrchestrationV2ShellStreamItem => ({
+        kind: "thread.updated",
+        sequence: 1_000,
+        location: "active",
+        thread: { ...asking!, status: "running", pendingRuntimeRequest: REQUEST },
+      }),
+    );
+    return Stream.merge(own, Stream.fromEffect(asks));
+  };
   const connect: FakeDriver["connect"] = (entry) =>
     Effect.map(fakeDriver.connect(entry), (lease) => {
-      if (entry.target.environmentId !== OTHER) return lease;
-      const keybindings = compileResolvedKeybindingsConfig(other.keybindings);
+      const { environmentId } = entry.target;
       const { session } = lease;
+      const client = new Proxy(session.client, {
+        get: (target, method, receiver) => {
+          const call = Reflect.get(target, method, receiver);
+          return method === ORCHESTRATION_V2_WS_METHODS.subscribeShell
+            ? (input: never) => shellOf(environmentId, (call as (input: never) => never)(input))
+            : call;
+        },
+      });
+      if (environmentId !== OTHER) return { ...lease, session: { ...session, client } };
+      const keybindings = compileResolvedKeybindingsConfig(other.keybindings);
       return {
         ...lease,
         session: {
           ...session,
+          client,
           initialConfig: Effect.map(session.initialConfig, (config) => ({
             ...config,
             keybindings,
@@ -122,6 +180,7 @@ async function openApp(
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    inAppNotificationsEnabled: true,
   });
   await page.viewport(1280, 800);
   const router = getRouter(
@@ -141,14 +200,14 @@ it("framed, the key bindings are those of the workspace on screen", async () => 
   const composer = page.getByTestId("composer-editor");
 
   await composer.click();
-  await userEvent.keyboard("help");
-  await expect.element(composer).toHaveTextContent("hlp");
+  await userEvent.keyboard("here");
+  await expect.element(composer).toHaveTextContent("hr");
 
   await app.router.navigate({ href: `/${ENVIRONMENT_ID}/${ours.id}` });
   await expect.element(page.getByText(`Answer 0 for ${ours.id}.`)).toBeVisible();
   await composer.click();
-  await userEvent.keyboard("help");
-  await expect.element(composer).toHaveTextContent("help");
+  await userEvent.keyboard("here");
+  await expect.element(composer).toHaveTextContent("here");
 });
 
 it("framed, the settings of one workspace open at the one on screen", async () => {
@@ -157,4 +216,43 @@ it("framed, the settings of one workspace open at the one on screen", async () =
   await expect
     .element(page.getByRole("button", { name: `Environment scope: ${ENVIRONMENT_ID}` }))
     .toBeVisible();
+});
+
+it("framed, a chat asks for approval in its own workspace", async () => {
+  const [parent, elsewhere] = [
+    threadWithHistory("own-parent", 1),
+    threadWithHistory("own-else", 1),
+  ];
+  const theirs: FakeThread = {
+    ...threadWithHistory("own-theirs", 1),
+    delegatedFrom: { environmentId: ENVIRONMENT_ID, threadId: parent.id, title: parent.title },
+    runtimeRequests: [
+      {
+        ...REQUEST,
+        nodeId: NodeId.make("own-node"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        status: "pending",
+        responseCapability: { type: "not_resumable", reason: "" },
+        resolvedAt: null,
+      },
+    ],
+  };
+  other.chat = theirs.id;
+  await using app = await openApp(ENVIRONMENT_ID, [elsewhere, parent, theirs]);
+  using notifications = new DisposableStack();
+  notifications.defer(startThreadNotifications(appAtomRegistry, app.router));
+  const row = (name: string) => page.getByRole("button", { name });
+  await expect.element(row(`${theirs.title}, ${OTHER}`)).toBeVisible();
+
+  other.asked.resolve();
+  await expect.element(row(`${theirs.title}, Approval, ${OTHER}`)).toBeVisible();
+  await expect.element(page.getByText("Approval needed", { exact: true })).toBeVisible();
+  await expect.element(row(`${parent.title}, ${ENVIRONMENT_ID}`)).toBeVisible();
+
+  await app.router.navigate({ href: `/${ENVIRONMENT_ID}/${parent.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: `Approval from ${theirs.title}` }))
+    .not.toBeInTheDocument();
 });

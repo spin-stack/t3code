@@ -2,7 +2,11 @@ import {
   BearerConnectionTarget,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
@@ -14,6 +18,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { environmentCatalog } from "../connection/catalog";
 import { resolveShortcutCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { environmentPresentations } from "../state/presentation";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { makeThreadFixture } from "../test-fixtures";
 import { setShown } from "./inFront";
 
 const A = EnvironmentId.make("a");
@@ -114,5 +121,99 @@ describe("the key bindings of the tab", () => {
     expect(keys()).toEqual(["sidebar.toggle", "chat.new"]);
     setShown(A);
     expect(keys()).toEqual(["sidebar.toggle", "chat.new"]);
+  });
+});
+
+describe("a chat that waits for the person", () => {
+  const PARENT = ThreadId.make("parent");
+  const chat = (id: ThreadId, shell: Partial<OrchestrationV2ThreadShell> = {}) => ({
+    ...makeThreadFixture({ id, title: id }).source,
+    ...shell,
+  });
+  const task = (id: string, asks: Partial<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>) =>
+    chat(ThreadId.make(id), {
+      creationSource: "mcp",
+      status: "running",
+      activityRunStatus: "running",
+      delegatedFrom: { environmentId: A, threadId: PARENT, title: "parent" },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make(`${id}-asks`),
+        kind: "command",
+        createdAt: makeThreadFixture().source.createdAt,
+        ...asks,
+      },
+    });
+
+  /** What A's parent and the sidebar show with these chats on A's server and on B's. */
+  const shownWith = (
+    page: { readonly framed: boolean },
+    onA: readonly OrchestrationV2ThreadShell[],
+    onB: readonly OrchestrationV2ThreadShell[],
+  ) => {
+    const snapshot = (threads: readonly OrchestrationV2ThreadShell[]) =>
+      ({ projects: [], threads, archivedThreads: [] }) as unknown as OrchestrationV2ShellSnapshot;
+    open(page, [
+      [environmentCatalog.catalogValueAtom, catalog],
+      ...[A, B, LOADING].flatMap((id) => [
+        [environmentPresentations.connectionPhaseAtom(id), "connected"] as const,
+        [serverEnvironment.configValueAtom(id), null] as const,
+      ]),
+      [threadEnvironment.snapshotAtom(A), snapshot([chat(PARENT), ...onA])],
+      [threadEnvironment.snapshotAtom(B), snapshot(onB)],
+      [threadEnvironment.snapshotAtom(LOADING), null],
+    ]);
+    const parent = { environmentId: A, threadId: PARENT };
+    const row = registry.get(environmentThreadShells.threadShellAtom(parent));
+    const shown = {
+      asksInParent: registry
+        .get(environmentThreadShells.childThreadInputsAtom(parent))
+        .map((thread) => `${thread.environmentId}/${thread.id}`),
+      parentAsks: row?.pendingSubagentRequest,
+      parentWorks: row?.remoteWorking,
+      listed: registry
+        .get(environmentThreadShells.navigationThreadShellsAtom)
+        .map((thread) => `${thread.environmentId}/${thread.id}`)
+        .toSorted(),
+    };
+    registry.dispose();
+    return shown;
+  };
+
+  const requests = [
+    { name: "an approval", asks: { kind: "command" }, mark: "approval" },
+    { name: "a question", asks: { kind: "user_input" }, mark: "user_input" },
+    // A server tells both cards as a question that only the user answers.
+    {
+      name: "a secret or a link",
+      asks: { kind: "user_input", userOnly: true },
+      mark: "user_input",
+    },
+  ] as const;
+
+  it.each(requests)("framed, asks for $name in its own workspace", ({ asks }) => {
+    expect(shownWith({ framed: true }, [], [task("theirs", asks)])).toEqual({
+      asksInParent: [],
+      parentAsks: null,
+      parentWorks: false,
+      listed: ["a/parent", "b/theirs"],
+    });
+  });
+
+  it.each(requests)(
+    "asks for $name in a parent of its own workspace, framed or not",
+    ({ asks }) => {
+      const framed = shownWith({ framed: true }, [task("ours", asks)], []);
+      expect(framed).toMatchObject({ asksInParent: ["a/ours"], listed: ["a/parent"] });
+      expect(framed).toEqual(shownWith({ framed: false }, [task("ours", asks)], []));
+    },
+  );
+
+  it.each(requests)("outside Spinbox, asks for $name where upstream's does", (request) => {
+    expect(shownWith({ framed: false }, [], [task("linked", request.asks)])).toEqual({
+      asksInParent: ["b/linked"],
+      parentAsks: request.mark,
+      parentWorks: true,
+      listed: ["a/parent"],
+    });
   });
 });
