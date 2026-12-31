@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -64,6 +64,21 @@ const pair = vi.hoisted(() => {
   });
   window.spinboxPair = asked;
   return asked;
+});
+
+/** Whether each redraw makes the client's commands anew, as in a build without React's compiler. */
+const commands = vi.hoisted(() => ({ madeAnew: false, asked: 0 }));
+vi.mock(import("../state/use-atom-command"), async (original) => {
+  const { useAtomCommand } = await original();
+  // Of no name the compiler takes for a hook's, or it would keep the command the same here too.
+  const uncompiled =
+    (hook: typeof useAtomCommand) =>
+    (...asked: Parameters<typeof useAtomCommand>) => {
+      const run = hook(...asked);
+      commands.asked += 1;
+      return commands.madeAnew ? (...given: Parameters<typeof run>) => run(...given) : run;
+    };
+  return { useAtomCommand: uncompiled(useAtomCommand) as typeof useAtomCommand };
 });
 
 /** Another workspace's address, which the server says it is at too, as T3 has a server say. */
@@ -521,6 +536,29 @@ it("the workspace on screen is connected again at once as the page is, and only 
   const before = times(other);
   opened("w12-other");
   await expect.poll(() => times(other), { timeout: 1_000 }).toBe(before + 1);
+});
+
+it("the workspace on screen has no more tries at once for the page telling its list anew", async () => {
+  await using app = await openChat("w14");
+  const { workspace, tell } = app;
+  commands.madeAnew = true;
+  onTestFinished(() => void (commands.madeAnew = false));
+  const connection = () =>
+    Option.getOrThrow(
+      AsyncResult.value(appAtomRegistry.get(environmentCatalog.stateAtom(ENVIRONMENT_ID))),
+    );
+  const attempts: number[] = [];
+  for (const times of [2, 3, 4, 5]) {
+    const { asked } = commands;
+    tell({ ...workspace });
+    await expect.poll(() => commands.asked).toBeGreaterThan(asked);
+    window.dispatchEvent(new CustomEvent("spinbox:session", { detail: "w14" }));
+    dropSockets();
+    await expect.poll(() => [server.connected, connection().phase]).toEqual([times, "connected"]);
+    attempts.push(connection().attempt);
+  }
+  // A try at once has the client count its attempts anew: the fourth is its own.
+  expect(attempts).toEqual([1, 1, 1, 2]);
 });
 
 it("settings about a workspace have it told that the client is in front, over another's chat too", async () => {
