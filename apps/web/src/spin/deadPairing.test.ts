@@ -30,7 +30,7 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
 import { carriesSocketHeaders } from "./socketHeaders";
 
-const { Auth, Client } = Story;
+const { Auth, Client, Connection } = Story;
 
 type Landing = Parameters<ReturnType<typeof createSpinboxOpener>>[1];
 const CHAT: Landing = { to: "chat", threadId: "t1" };
@@ -48,6 +48,9 @@ const other = Story.Host.define("env-w2", {
   httpBaseUrl: "https://w2.spinbox.invalid",
   dpopEnabled: true,
 });
+
+/** An address of the person's own, which no workspace has. */
+const elsewhere = Story.Host.define("env-elsewhere", { httpBaseUrl: "https://dev.example.com" });
 
 /** The page framing the client: one workspace, in state, whose T3 it last heard named told. */
 function framedBy(told = "env-w1", state = "ready") {
@@ -75,7 +78,7 @@ function framedBy(told = "env-w1", state = "ready") {
 const story = Story.make({
   name: "a pairing the workspace's T3 no longer takes",
   connection: { directDpopWebSocketHeaders: carriesSocketHeaders },
-  hosts: [workspace, other],
+  hosts: [workspace, other, elsewhere],
 });
 
 const paired = [Client.pair(workspace), Client.awaitConnected(workspace)];
@@ -171,7 +174,8 @@ const opens = (
         answer: (environmentId, withinMs) =>
           pairingAnswer(registry, catalog.stateAtom(environmentId), withinMs),
         onScreen: (environmentId) => landed.at(-1)?.[0] === environmentId,
-        forget: (environmentId) => runAtomCommand(registry, catalog.remove, environmentId),
+        forget: (environmentId, routeId) =>
+          runAtomCommand(registry, catalog.removeRoute, { environmentId, routeId }),
       });
       void open("w1", landing).then(ended);
     }),
@@ -262,6 +266,40 @@ describe("opening a workspace whose T3 no longer takes the saved pairing", () =>
         expect(landed.at(-1)).toEqual(["env-new", "chat"]);
         expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1"]);
       }),
+    );
+  });
+});
+
+describe("an environment also paired at another address", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect("goes on there once another server has the workspace's", () => {
+    framedBy("env-new");
+    return story(
+      ...paired,
+      Auth.setIdentity(elsewhere, "env-w1"),
+      Client.registerBearer(workspace, {
+        httpBaseUrl: "https://dev.example.com/",
+        bearerToken: "elsewhere",
+      }),
+      Connection.reverseRoutes(workspace),
+      Auth.setIdentity(workspace, "env-new"),
+      Client.restart(),
+      opens(CHAT),
+      connected("env-new"),
+      Client.awaitConnected(workspace),
+      Story.do("only the workspace's address is taken from it", (state) =>
+        Effect.map(addressesSaved(state), (saved) => {
+          expect(saved).toEqual({
+            "env-w1": ["https://dev.example.com/"],
+            "env-new": ["https://w1.spinbox.invalid/"],
+          });
+          expect(state.storage.ownedDataCleared).toEqual([]);
+          expect([...state.storage.credentials.values()]).toContainEqual(
+            expect.objectContaining({ token: "elsewhere" }),
+          );
+        }),
+      ),
     );
   });
 });

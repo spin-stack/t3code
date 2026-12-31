@@ -45,7 +45,7 @@ describe("the project Spinbox picks a workspace of", () => {
     ...of,
   });
   const pairedAt = { _tag: "BearerConnectionProfile", httpBaseUrl: "https://w1.spinbox.invalid/" };
-  const entry = { target: { _tag: "BearerConnectionTarget" }, profile: Option.some(pairedAt) };
+  const entry = { target: { environmentId }, profile: Option.some(pairedAt) };
   const saved = { isReady: true, entries: new Map([[environmentId, entry]]) };
   const catalog = saved as unknown as EnvironmentCatalogState;
 

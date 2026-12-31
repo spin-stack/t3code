@@ -4,6 +4,8 @@
 // saved for a workspace the page no longer tells, or for a server it no longer has, is forgotten.
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type ConnectionRoute,
+  connectionRouteId,
   connectionRoutes,
   isHostCredentialRefusal,
   isLearned,
@@ -190,24 +192,24 @@ export function savedEnvironmentId(
   environment: SpinboxEnvironment,
 ): EnvironmentId | undefined {
   const told = environment.environmentId;
-  return environmentIdsAt(catalog, environment).find((id) => told === "" || id === told);
+  return pairedAt(catalog, environment)
+    .map((route) => route.target.environmentId)
+    .find((id) => told === "" || id === told);
 }
 
 /**
- * Each environment this client paired at the workspace's address, which only its server answers.
- * Not one T3 learned that address for: that is the word of another workspace's server.
+ * Each route this client paired at the workspace's address, which only its server answers. Not one
+ * T3 learned that address for: that is the word of another workspace's server.
  */
-function environmentIdsAt(
+function pairedAt(
   catalog: EnvironmentCatalogState,
   environment: SpinboxEnvironment,
-): EnvironmentId[] {
-  return [...catalog.entries].flatMap(([id, entry]) =>
-    connectionRoutes(entry).some(
+): ConnectionRoute[] {
+  return [...catalog.entries.values()]
+    .flatMap(connectionRoutes)
+    .filter(
       (route) => !isLearned(route) && sameBase(routeHttpBaseUrl(route), environment.httpBaseUrl),
-    )
-      ? [id]
-      : [],
-  );
+    );
 }
 
 /** Whether an address is one the page gives a workspace: <workspace>.spinbox.invalid. */
@@ -358,8 +360,11 @@ export function createSpinboxOpener(deps: {
   ) => ReturnType<typeof pairingAnswer>;
   /** Whether a chat in the environment, or a new one for it, is on screen. */
   readonly onScreen: (environmentId: EnvironmentId) => boolean;
-  /** Forgets a saved environment whose server is gone, unless words wait there to be sent. */
-  readonly forget: (environmentId: EnvironmentId) => Promise<unknown>;
+  /**
+   * Forgets a route whose server is gone, and with its last one the environment (T3's removeRoute),
+   * unless words wait there to be sent.
+   */
+  readonly forget: (environmentId: EnvironmentId, routeId: string) => Promise<unknown>;
 }) {
   const pair = async (environment: SpinboxEnvironment): Promise<Opened> => {
     if (!window.spinboxPair) throw new Error("This client is not framed by Spinbox.");
@@ -377,7 +382,7 @@ export function createSpinboxOpener(deps: {
     // still the workspace's: the id the page told may be the one before it, or after.
     const saved =
       landing.to === "shown" &&
-      environmentIdsAt(catalog, environment).includes(landing.environmentId)
+      pairedAt(catalog, environment).some((r) => r.target.environmentId === landing.environmentId)
         ? landing.environmentId
         : savedEnvironmentId(catalog, environment);
     return saved !== undefined && !wantsPairing(environment, true)
@@ -395,9 +400,12 @@ export function createSpinboxOpener(deps: {
   };
   // Once the server at a workspace's address is known, each other one paired there is gone.
   const forgetReplaced = async (known: Opened) => {
-    const there = environmentIdsAt(await deps.catalog(), known.environment);
-    if (!known.paired && !there.includes(known.environmentId)) return;
-    for (const id of there) if (id !== known.environmentId) await deps.forget(id);
+    const there = pairedAt(await deps.catalog(), known.environment);
+    const others = there.filter((route) => route.target.environmentId !== known.environmentId);
+    if (!known.paired && others.length === there.length) return;
+    for (const { target } of others) {
+      await deps.forget(target.environmentId, connectionRouteId(target));
+    }
   };
   const failed = (error: unknown) => ({
     error: error instanceof Error ? error.message : String(error),
@@ -492,7 +500,7 @@ export function hasUnsentWords(environmentId: EnvironmentId): boolean {
 /** useOpenSpinboxEnvironment opens a Spinbox workspace at a landing (createSpinboxOpener). */
 export function useOpenSpinboxEnvironment() {
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
-  const remove = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const removeRoute = useAtomCommand(environmentCatalog.removeRoute, { reportFailure: false });
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   return createSpinboxOpener({
@@ -541,8 +549,8 @@ export function useOpenSpinboxEnvironment() {
         const shown = at.draftId === undefined ? at : drafts[at.draftId];
         return shown?.environmentId === environmentId;
       }),
-    forget: async (environmentId) => {
-      if (!hasUnsentWords(environmentId)) await remove(environmentId);
+    forget: async (environmentId, routeId) => {
+      if (!hasUnsentWords(environmentId)) await removeRoute({ environmentId, routeId });
     },
   });
 }
@@ -565,7 +573,7 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
     shown &&
     environments.find((e) =>
       catalog.entries.has(shown)
-        ? environmentIdsAt(catalog, e).includes(shown)
+        ? pairedAt(catalog, e).some((route) => route.target.environmentId === shown)
         : e.environmentId === shown,
     );
   const connected = useAtomValue(
