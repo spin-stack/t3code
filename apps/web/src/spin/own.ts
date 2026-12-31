@@ -1,5 +1,6 @@
 // Framed by Spinbox, one tab is connected to the servers of many workspaces. Each of those has its
 // word over its own workspace.
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
@@ -31,3 +32,9 @@ export const ofShownWorkspace =
     const shownAtom = Atom.make((get) => mergeWithDefaultKeybindings(get(customAtom) ?? []));
     return Atom.make((get) => get(framed() ? shownAtom : upstreamAtom));
   };
+
+/** The environment whose settings are shown where no one is chosen: framed, the one on screen. */
+export const useSettingsEnvironmentId = (upstream: EnvironmentId | null): EnvironmentId | null => {
+  const shown = useAtomValue(shownEnvironmentIdAtom);
+  return framed() ? (shown ?? null) : upstream;
+};

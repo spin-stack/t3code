@@ -493,10 +493,9 @@ it("settings about a workspace have it told that the client is in front, over an
   router.history.back();
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 
-  // Named no workspace, the page shows the first one connected.
   await router.navigate({ to: `/${other}/${second.id}` });
   await expect.poll(told).toEqual([other]);
-  router.history.push("/settings/providers");
+  router.history.push(`/settings/providers?environmentId=${ENVIRONMENT_ID}`);
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
   // A page about them all leaves it to the chat behind.
   router.history.push("/settings/keybindings");
