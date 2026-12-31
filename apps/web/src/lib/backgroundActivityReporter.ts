@@ -18,6 +18,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { inFront, onShown } from "../spin/inFront";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -139,14 +140,15 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
+  const visible = document.visibilityState === "visible" && inFront(environmentId);
   return {
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
-    visible: document.visibilityState === "visible",
-    focused: document.hasFocus(),
+    visible,
+    focused: document.hasFocus() && inFront(environmentId),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
-    appState: document.visibilityState === "visible" ? "active" : "background",
+    appState: visible ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,
     observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -630,6 +632,11 @@ export const layer = Layer.effectDiscard(
           window.removeEventListener("wheel", recordInteraction);
           window.removeEventListener("touchstart", recordInteraction);
         }),
+    );
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => onShown(requestReport)),
+      (off) => Effect.sync(off),
     );
 
     yield* syncStateWatchers(yield* SubscriptionRef.get(registry.entries));
