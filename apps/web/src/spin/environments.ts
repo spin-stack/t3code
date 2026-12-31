@@ -17,7 +17,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useParams, useRouter } from "@tanstack/react-router";
+import { useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -293,9 +293,10 @@ function refusesPairing({ phase, lastFailure }: SupervisorConnectionState): bool
 }
 
 /**
- * connectNow has a saved environment that is not connected try again now, once, by retry: its own next
- * try can be minutes away. An attempt under way is left to end, as it may be the one that connects,
- * and a server that refused the pairing is not asked again: pairingAnswer says it did.
+ * connectNow has a saved environment that is not connected try again now, by retry: its own next try
+ * can be minutes away. The client's waits between tries start over too, from a second. An attempt under
+ * way is left to end, as it may be the one that connects, and a server that refused the pairing is not
+ * asked again: pairingAnswer says it did.
  */
 export async function connectNow(
   registry: AtomRegistry.AtomRegistry,
@@ -508,8 +509,8 @@ export function createSpinboxOpener(deps: {
         void forgetReplaced(opened);
         return opened;
       }
-      // By the person, rather than as its connection was lost under them.
-      if (landing.to !== "shown" || landing.came) void deps.connectNow(opened.environmentId);
+      // The chat on screen has it done as the person comes to it (SpinboxPairing).
+      if (landing.to !== "shown") void deps.connectNow(opened.environmentId);
       // A server that does not answer is waited on while its chat is on screen. A caller that starts
       // something there waits once: not on a dead network.
       const answer = (async () => {
@@ -579,11 +580,20 @@ export function hasUnsentWords(environmentId: EnvironmentId): boolean {
   );
 }
 
+/** useConnectNow is connectNow for a saved environment by its id. */
+function useConnectNow() {
+  const retryNow = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  return (environmentId: EnvironmentId) =>
+    connectNow(appAtomRegistry, environmentCatalog.stateAtom(environmentId), () =>
+      retryNow(environmentId),
+    );
+}
+
 /** useOpenSpinboxEnvironment opens a Spinbox workspace at a landing (createSpinboxOpener). */
 export function useOpenSpinboxEnvironment() {
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, { reportFailure: false });
-  const retryNow = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  const connectNow = useConnectNow();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   return createSpinboxOpener({
@@ -623,10 +633,7 @@ export function useOpenSpinboxEnvironment() {
         });
       }
     },
-    connectNow: (environmentId) =>
-      connectNow(appAtomRegistry, environmentCatalog.stateAtom(environmentId), () =>
-        retryNow(environmentId),
-      ),
+    connectNow,
     answer: (environmentId, withinMs) =>
       pairingAnswer(appAtomRegistry, environmentCatalog.stateAtom(environmentId), withinMs),
     onScreen: (environmentId) =>
@@ -655,6 +662,8 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   const environments = useSpinboxEnvironments();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const open = useOpenSpinboxEnvironment();
+  const connectNow = useConnectNow();
+  const entry = useRouterState({ select: ({ location }) => location.state.__TSR_index });
   // The workspace this client paired under that id. Where it paired none, the one told with it, if
   // it is one alone: an id two workspaces are told with says neither.
   const shown = environmentId as EnvironmentId | undefined;
@@ -672,18 +681,26 @@ export function SpinboxPairing({ environmentId }: { environmentId: string | unde
   // The workspace and state it last opened for: every telling renders this again, and a workspace
   // that failed is still failed once the page refused its pairing.
   const asked = useRef<string | undefined>(undefined);
-  // The chat last on screen: another one, of its workspace too, is the person coming to it.
+  // The workspace whose chat was last on screen: another one is the person coming to it.
   const at = useRef<string | undefined>(undefined);
+  // The chat last on screen and its place in the history. A person coming to another takes another
+  // place; the client moving by itself, as its server's list of chats changes, keeps the one it has.
+  const last = useRef<{ chat?: string | undefined; entry?: number }>({});
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens another workspace's server, once per state it is told in and each time its connection is lost, while this chat's address names it
   useEffect(() => {
     if (!inSpinbox() || !catalog.isReady) return;
     if (wanted && connected) unproven.delete(wanted.workspaceId);
-    const chat = wanted && `${wanted.workspaceId} ${threadId}`;
-    const came = chat !== at.current;
-    at.current = chat;
     const lost = wanted !== undefined && (!connected || wantsPairing(wanted, true));
+    const chat = wanted && `${wanted.workspaceId} ${threadId}`;
+    if (chat !== last.current.chat) {
+      const byPerson = entry !== last.current.entry;
+      last.current = { chat, entry };
+      if (byPerson && lost && shown && !told) void connectNow(shown);
+    }
+    const came = wanted?.workspaceId !== at.current;
+    at.current = wanted?.workspaceId;
     const ask = lost ? `${wanted.workspaceId} ${wanted.state}` : undefined;
-    if (ask === asked.current && !came) return;
+    if (ask === asked.current) return;
     asked.current = ask;
     if (lost && shown) {
       void open(wanted.workspaceId, { to: "shown", environmentId: shown, came, told });

@@ -315,7 +315,6 @@ describe("opening a workspace whose connection waits to try again", () => {
   it.effect.each([
     ["one of its chats, by the page", CHAT],
     ["a new chat, by the page or the command palette", { to: "new" }],
-    ["one of its chats, in the client's list or by its link", { ...shown, came: true }],
     ["it, to send a draft there", { to: "here" }],
   ] as const)("connects at once for %s", ([, landing]) => {
     const window = framedBy();
@@ -345,6 +344,10 @@ describe("opening a workspace whose connection waits to try again", () => {
       }),
       is: (times: number) =>
         page(`it tried ${times} times`, () => expect(asked() - before).toBe(times)),
+      isOver: (times: number) =>
+        page(`it tried more than ${times} times`, () =>
+          expect(asked() - before).toBeGreaterThan(times),
+        ),
     };
   };
 
@@ -391,7 +394,7 @@ describe("opening a workspace whose connection waits to try again", () => {
     },
   );
 
-  it.effect("tries once for each opening, and no sooner for a chat left on screen", () => {
+  it.effect("tries at once for each opening, and no sooner for the chat on screen", () => {
     framedBy();
     const landed: Array<[string, Landing["to"]]> = [];
     const tried = counted();
@@ -413,6 +416,10 @@ describe("opening a workspace whose connection waits to try again", () => {
       tried.is(1),
       opens(CHAT),
       tried.is(2),
+      // Its waits start over: the one it was in was of minutes.
+      Story.advance("5 seconds"),
+      Story.settle(),
+      tried.isOver(2),
     );
   });
 });
