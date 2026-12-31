@@ -51,6 +51,7 @@ const server = vi.hoisted(() => ({
   refusesAll: false,
   refused: 0,
   connected: 0,
+  connectedTo: [] as string[],
   asked: [] as string[],
   drop: [] as Array<() => void>,
 }));
@@ -99,6 +100,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         return Effect.fail(refused);
       }
       server.connected += 1;
+      server.connectedTo.push(entry.target.environmentId);
       const dropped = new Promise<void>((resolve) => server.drop.push(resolve));
       const closed = Effect.andThen(
         Effect.promise(() => dropped),
@@ -178,6 +180,7 @@ async function openChat(workspaceId: string) {
     refusesAll: false,
     refused: 0,
     connected: 0,
+    connectedTo: [],
     asked: [],
     drop: [],
   });
@@ -481,6 +484,43 @@ it("only the workspace of the chat on screen is told that the client is in front
   focus.mockRestore();
   document.dispatchEvent(new Event("visibilitychange"));
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+});
+
+it("the workspace on screen is connected again at once as the page is, and only that one", async () => {
+  await using app = await openChatBesideOther("w12");
+  const { other, router, second } = app;
+  const times = (environmentId: string) =>
+    server.connectedTo.filter((id) => id === environmentId).length;
+  const opened = (workspaceId: string) =>
+    window.dispatchEvent(new CustomEvent("spinbox:session", { detail: workspaceId }));
+  /** The page loses its sessions and opens the workspace's again, a few times. */
+  const comesBack = async (environmentId: string, workspaceId: string) => {
+    for (let lost = 0; lost < 3; lost += 1) {
+      const before = times(environmentId);
+      opened(workspaceId);
+      dropSockets();
+      // By itself the client waits two seconds or more from its second loss on.
+      await expect.poll(() => times(environmentId), { timeout: 1_500 }).toBe(before + 1);
+    }
+  };
+  await comesBack(ENVIRONMENT_ID, "w12");
+  expect(times(other)).toBeLessThan(3);
+  await router.navigate({ to: `/${other}/${second.id}` });
+  await comesBack(other, "w12-other");
+  // A new chat, which has no address of its workspace's.
+  await createNewThreadHandler(router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await comesBack(ENVIRONMENT_ID, "w12");
+
+  // The page is long without a session.
+  await router.navigate({ to: `/${other}/${second.id}` });
+  server.silent = true;
+  server.failed = 0;
+  dropSockets();
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBeGreaterThan(3);
+  server.silent = false;
+  const before = times(other);
+  opened("w12-other");
+  await expect.poll(() => times(other), { timeout: 1_000 }).toBe(before + 1);
 });
 
 it("settings about a workspace have it told that the client is in front, over another's chat too", async () => {
