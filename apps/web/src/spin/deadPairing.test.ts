@@ -1,0 +1,320 @@
+// A pairing this client saved can be one the workspace's T3 no longer takes: its token ran out, its
+// session was revoked, or the agent's home was made again and the server is another one. Opening the
+// workspace pairs it again then, with nothing for the person to do, and never for a server that only
+// could not be reached.
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { createEnvironmentCatalogAtoms } from "@t3tools/client-runtime/state/connections";
+import {
+  createRuntimeCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { vi } from "vite-plus/test";
+
+import { makeAtomRuntime } from "../../../../packages/client-runtime/testkit/story/Runner";
+import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
+import { createSpinboxOpener } from "./environments";
+import { carriesSocketHeaders } from "./socketHeaders";
+
+const { Auth, Client } = Story;
+
+type Landing = Parameters<ReturnType<typeof createSpinboxOpener>>[1];
+const CHAT: Landing = { to: "chat", threadId: "t1" };
+
+const address = "https://w1.spinbox.invalid";
+const workspace = Story.Host.define("env-w1", {
+  label: "w1",
+  httpBaseUrl: address,
+  dpopEnabled: true,
+});
+
+/** The page framing the client: one workspace, running, whose T3 it last heard named told. */
+function framedBy(told = "env-w1") {
+  let codes = 0;
+  const window = Object.assign(new EventTarget(), {
+    spinboxEnvironments: [
+      {
+        workspaceId: "w1",
+        environmentId: told,
+        label: "dev",
+        state: "ready",
+        httpBaseUrl: address,
+        wsBaseUrl: "wss://w1.spinbox.invalid",
+        dir: "/workspace/dev",
+      },
+    ],
+    spinboxPair: vi.fn(async (_: string) => `${address}/pair#token=code-${++codes}`),
+    spinboxOpened: vi.fn<(workspaceId: string, error?: string) => void>(),
+    spinboxSocketHeaders: () => true,
+  });
+  vi.stubGlobal("window", window);
+  return window;
+}
+
+const story = Story.make({
+  name: "a pairing the workspace's T3 no longer takes",
+  connection: { directDpopWebSocketHeaders: carriesSocketHeaders },
+  hosts: [workspace],
+});
+
+const paired = [Client.pair(workspace), Client.awaitConnected(workspace)];
+
+/** The saved token is past its time: the next connection renews it at /oauth/token. */
+const ranOut = Auth.seedDirectDpop(workspace, { accessToken: "ran-out", expiresInMs: 0 });
+
+/**
+ * The server ends the session this client was given: its token is refused from here on, by the
+ * socket's upgrade and by the ticket asked for after it. every: and so is each session after it.
+ */
+const revoked = (every = false) =>
+  Story.do("revoke the session", (state) => {
+    const host = state.host(workspace);
+    const dead = [...state.storage.credentials.values()].flatMap((saved) =>
+      saved._tag === "DpopConnectionCredential" ? [`DPoP ${saved.accessToken}`] : [],
+    );
+    const isDead = (authorization: string | null | undefined) =>
+      typeof authorization === "string" && (every || dead.includes(authorization));
+    const open = host.openSocket;
+    vi.spyOn(host, "openSocket").mockImplementation((url, headers) => {
+      const refuses = isDead(headers?.authorization);
+      host.endpointBehavior().failSocketOpen = refuses;
+      const socket = open(url, headers);
+      host.endpointBehavior().failSocketOpen = false;
+      const listen = socket.addEventListener.bind(socket);
+      socket.addEventListener = (type, listener) =>
+        listen(type, (event) =>
+          listener(
+            type === "error" && refuses ? Object.assign({ error: { status: 401 } }, event) : event,
+          ),
+        );
+      return socket;
+    });
+    host.setHttpHandler("/api/auth/websocket-ticket/rpc", ({ headers }) =>
+      Effect.succeed(
+        isDead(headers.get("authorization"))
+          ? Response.json(
+              {
+                _tag: "EnvironmentAuthInvalidError",
+                code: "auth_invalid",
+                reason: "invalid_credential",
+                credentialFailureReason: "session_revoked",
+                traceId: "trace-revoked",
+              },
+              { status: 401 },
+            )
+          : Response.json({ ticket: "ticket", expiresAt: "2100-01-01T00:00:00.000Z" }),
+      ),
+    );
+  });
+
+/** What the client itself makes of the refusal: it stops there, and tries no more by itself. */
+const refused = Client.awaitPhase(
+  workspace,
+  "blocked",
+  (state) => state.lastFailure?.reason === "authentication",
+);
+
+/** Opens the workspace as the client does (useOpenSpinboxEnvironment), over this story's client. */
+const opens = (landing: Landing, landed: Array<[string, Landing["to"]]> = []) =>
+  Story.do(`open the workspace, landing ${landing.to}`, (state) =>
+    Effect.gen(function* () {
+      const registry = state.atomRegistry;
+      const runtime = yield* makeAtomRuntime(state);
+      const catalog = createEnvironmentCatalogAtoms(runtime);
+      const connect = createRuntimeCommand(runtime, {
+        label: "connect-pairing",
+        execute: (input: ConnectionOnboarding.PairingConnectionInput) =>
+          ConnectionOnboarding.ConnectionOnboarding.pipe(
+            Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
+          ),
+      });
+      const open = createSpinboxOpener({
+        catalog: () =>
+          vi.waitUntil(() => {
+            const saved = registry.get(catalog.catalogValueAtom);
+            return saved.isReady && saved;
+          }),
+        connect: async (input) => {
+          const pairing = await runAtomCommand(registry, connect, input, { reportFailure: false });
+          if (pairing._tag === "Failure") throw squashAtomCommandFailure(pairing);
+          return pairing.value;
+        },
+        land: async (opened, at) => {
+          landed.push([opened.environmentId, at.to]);
+        },
+      });
+      void open("w1", landing);
+    }),
+  );
+
+/** Waits for what the page framing the client was asked and told. */
+const page = (label: string, check: () => void) =>
+  Story.do(label, () => Effect.promise(() => vi.waitFor(check)));
+
+const connected = (id: string) =>
+  Story.do(`${id} is connected`, (state) =>
+    state.awaitState(EnvironmentId.make(id), ({ phase }) => phase === "connected"),
+  );
+
+const onlySaved = (id: string) =>
+  Story.do(`${id} is all this client has saved`, (state) =>
+    SubscriptionRef.changes(state.registry().entries).pipe(
+      Stream.filter((saved) => [...saved.keys()].join() === id),
+      Stream.runHead,
+    ),
+  );
+
+/** Five minutes, in which a client that cannot reach its server tries again and again. */
+const fiveMinutes = Array.from({ length: 30 }, () => Story.advance("10 seconds"));
+
+describe("opening a workspace whose T3 no longer takes the saved pairing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect.each([
+    [
+      "the renewal of its token, which ran out",
+      [ranOut, Auth.setHostFault(workspace, { tokenExchange: { status: 401, once: true } })],
+    ],
+    ["the socket's upgrade, and then its ticket: a session revoked", [revoked()]],
+  ] as const)("pairs it again where the server refuses %s", ([, refusal]) => {
+    const window = framedBy();
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      ...paired,
+      ...refusal,
+      Client.restart(),
+      refused,
+      opens(CHAT, landed),
+      page("the page was asked", () => {
+        expect(window.spinboxPair.mock.calls).toEqual([["w1"]]);
+      }),
+      connected("env-w1"),
+      onlySaved("env-w1"),
+      Story.do("the chats and drafts kept for it are still its own", (state) => {
+        expect(state.storage.ownedDataCleared).toEqual([]);
+      }),
+      page("where it landed, and what the page was told", () => {
+        expect(landed).toEqual([["env-w1", "chat"]]);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1"]);
+      }),
+    );
+  });
+
+  // The agent's home was made again: another T3 answers at the workspace's address. The page knows
+  // its id once the workspace has said it, which may be after this opening.
+  it.effect.each([
+    ["does not know its id", ""],
+    ["still tells the id it had", "env-w1"],
+    ["tells its new id", "env-new"],
+  ] as const)("pairs the server a home made again has, where the page %s", ([, told]) => {
+    const window = framedBy(told);
+    const landed: Array<[string, Landing["to"]]> = [];
+    return story(
+      ...paired,
+      Auth.setIdentity(workspace, "env-new"),
+      Client.restart(),
+      Client.awaitPhase(workspace, "blocked"),
+      opens(CHAT, landed),
+      page("the page was asked", () => {
+        expect(window.spinboxPair.mock.calls).toEqual([["w1"]]);
+      }),
+      connected("env-new"),
+      onlySaved("env-new"),
+      page("where it landed, and what the page was told", () => {
+        expect(landed.at(-1)).toEqual(["env-new", "chat"]);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1"]);
+      }),
+    );
+  });
+});
+
+describe("a server that refuses the new pairing too", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect("is asked for once, and the page told why, where it refuses the page's code", () => {
+    const window = framedBy();
+    return story(
+      ...paired,
+      ranOut,
+      Auth.setHostFault(workspace, { tokenExchange: { status: 401 } }),
+      Client.restart(),
+      refused,
+      opens(CHAT),
+      page("the page is told why", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+        expect(window.spinboxOpened.mock.calls.at(-1)).toEqual(["w1", expect.any(String)]);
+      }),
+      ...fiveMinutes,
+      refused,
+      Story.do("no more was asked", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+      }),
+    );
+  });
+
+  it.effect("is asked for once, and the client says why, where it refuses the new session", () => {
+    const window = framedBy();
+    return story(
+      ...paired,
+      revoked(true),
+      Client.restart(),
+      refused,
+      opens(CHAT),
+      page("the page was asked, and told it is open", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+        expect(window.spinboxOpened.mock.calls).toEqual([["w1"], ["w1"]]);
+      }),
+      ...fiveMinutes,
+      refused,
+      Story.do("no more was asked", () => {
+        expect(window.spinboxPair).toHaveBeenCalledTimes(1);
+      }),
+    );
+  });
+});
+
+describe("opening a workspace whose T3 did not answer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect.each([
+    ["the page lets no request through yet", { httpNetworkError: true }],
+    ["its server answers unavailable", { descriptorStatus: 503 }],
+    ["its server is still starting, which holds what it is asked", { httpSilent: true }],
+    ["its socket does not open", { failSocketOpen: true }],
+  ] as const)("keeps its pairing where %s", ([, fault]) => {
+    const window = framedBy();
+    let kept: unknown;
+    return story(
+      ...paired,
+      Story.do("the server does not answer", (state) => {
+        kept = [...state.storage.credentials.values()];
+        Object.assign(state.host(workspace).endpointBehavior(), fault);
+      }),
+      Client.restart(),
+      opens(CHAT),
+      ...fiveMinutes,
+      Story.do("the client is still trying, and the server answers at last", (state) =>
+        Effect.map(state.currentState(workspace.environmentId), (now) => {
+          expect(["connecting", "backoff"]).toContain(now?.phase);
+          Object.assign(state.host(workspace).endpointBehavior(), {
+            httpNetworkError: false,
+            descriptorStatus: null,
+            httpSilent: false,
+            failSocketOpen: false,
+          });
+        }),
+      ),
+      ...fiveMinutes,
+      Client.awaitConnected(workspace),
+      Story.do("the same pairing, never asked for again", (state) => {
+        expect(window.spinboxPair).not.toHaveBeenCalled();
+        expect([...state.storage.credentials.values()]).toEqual(kept);
+      }),
+    );
+  });
+});
