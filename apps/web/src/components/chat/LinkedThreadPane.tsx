@@ -26,6 +26,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "./ReadOnlyThreadTimeline";
+import { framed } from "~/spin/hidden";
 
 /**
  * Stands where a composer would: the thread takes no messages from here. `action` is the one way
@@ -103,7 +104,8 @@ export function LinkedThread(props: {
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
   const autoConnect = useEffectEvent(() => {
-    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
+    if (props.autoConnect !== true || framed()) return;
+    if (autoConnectTried.has(surface.environmentId)) return;
     autoConnectTried.add(surface.environmentId);
     void connection.connect({ unasked: true });
   });
@@ -153,7 +155,8 @@ export function LinkedThread(props: {
               ),
             }
           : null;
-  const connectAction = (
+  // Framed by Spinbox, an environment is added through its page alone: never where a server says.
+  const connectAction = framed() ? null : (
     <Button size="sm" variant="outline" disabled={connecting} onClick={() => void connect()}>
       <PlugIcon aria-hidden />
       <span className="@max-[320px]/composer-surface:sr-only">
