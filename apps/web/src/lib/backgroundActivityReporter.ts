@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { inFront, onShown } from "../spin/inFront";
+import { ownKey } from "../spin/own";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -98,15 +99,24 @@ function stableScopeKey(environmentId: EnvironmentId, scope: BackgroundScope): s
   }
 }
 
-function getClientId(): string {
+function getClientId(storageKey: string): string {
   try {
-    const existing = window.localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    const existing = window.localStorage.getItem(storageKey);
     if (existing) return existing;
     const next = randomUUID();
-    window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, next);
+    window.localStorage.setItem(storageKey, next);
     return next;
   } catch {
     return "ephemeral-browser-client";
+  }
+}
+
+/** Spinbox: called as an environment is forgotten (spin/environments). */
+export function forgetClientId(environmentId: EnvironmentId): void {
+  try {
+    window.localStorage.removeItem(ownKey(CLIENT_ID_STORAGE_KEY, environmentId));
+  } catch {
+    // Storage that is blocked holds none.
   }
 }
 
@@ -143,7 +153,7 @@ function createActivityReport(
   const visible = document.visibilityState === "visible" && inFront(environmentId);
   return {
     environmentId,
-    clientId: getClientId(),
+    clientId: getClientId(ownKey(CLIENT_ID_STORAGE_KEY, environmentId)),
     clientKind: resolveClientKind(),
     visible,
     focused: document.hasFocus() && inFront(environmentId),

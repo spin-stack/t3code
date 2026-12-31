@@ -102,6 +102,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { environmentCatalog } from "../connection/catalog";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
@@ -223,10 +224,10 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 }
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup() {
+function setup(initialValues: Iterable<readonly [Atom.Atom<any>, unknown]> = []) {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
-  registry = AtomRegistry.make();
+  registry = AtomRegistry.make({ initialValues });
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
@@ -291,6 +292,24 @@ it("notifies for a request added while a cursor-only snapshot keeps the thread l
   registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+});
+
+it.each([
+  { page: "outside Spinbox, by its title", framed: undefined, called: "Test thread" },
+  {
+    page: "framed by Spinbox, by its workspace and its title",
+    framed: async () => "",
+    called: "amber · Test thread",
+  },
+])("calls a chat, $page", async ({ framed, called }) => {
+  using _page = stubGlobal("spinboxPair", framed);
+  const entries = new Map([["one", { target: { label: "amber" } }]]);
+  await using app = setup([[environmentCatalog.catalogValueAtom, { isReady: true, entries }]]);
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.options.body).toBe(called);
 });
 
 it.each(["hasPendingApprovals"] as const)(

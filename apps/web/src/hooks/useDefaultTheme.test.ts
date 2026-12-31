@@ -176,4 +176,20 @@ describe("adopting both defaults together", () => {
       appAtomRegistry.set(localEnvironmentIdAtom as never, "env-1");
     }
   });
+
+  it("framed by Spinbox, the sidebar keeps the layout the person set", async () => {
+    stubWindowStorage();
+    window.spinboxPair = async () => "";
+    const before = client.settings;
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultSidebarRowLayout: { top: ["branch"] } as never,
+      defaultSidebarRowLayoutSetAt: "2026-12-29T10:00:00.000Z",
+    };
+    appAtomRegistry.set(server.configs, new Map([["workspace", { settings }]]));
+    startDefaultThemeAdoption()();
+    await client.queue;
+    expect(client.settings).toEqual(before);
+    vi.unstubAllGlobals();
+  });
 });

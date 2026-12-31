@@ -27,6 +27,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
+import { ofShownWorkspace } from "../spin/own";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import { type ProviderUpdateCandidate } from "@t3tools/client-runtime/provider-update-all";
 import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
@@ -206,7 +207,11 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
-}).pipe(Atom.withLabel("web-primary-server-keybindings"));
+}).pipe(
+  // Spinbox: those of the workspace on screen (spin/own).
+  ofShownWorkspace(serverEnvironment.configValueAtom),
+  Atom.withLabel("web-primary-server-keybindings"),
+);
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
