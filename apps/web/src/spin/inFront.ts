@@ -11,8 +11,8 @@ type Page = "chat" | "settings";
 
 const shown: Record<Page, EnvironmentId | undefined> = { chat: undefined, settings: undefined };
 const listeners = new Set<() => void>();
-// Settings open over the chat.
-const front = () => shown.settings ?? shown.chat;
+/** The environment on screen: settings open over the chat. */
+export const front = () => shown.settings ?? shown.chat;
 
 /** Whether the client is in front for an environment: outside Spinbox it is for all. */
 export function inFront(environmentId: EnvironmentId): boolean {

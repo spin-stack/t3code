@@ -1,0 +1,33 @@
+// Framed by Spinbox, one tab is connected to the servers of many workspaces. Each of those has its
+// word over its own workspace.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+import * as Atom from "effect/reactivity/Atom";
+
+import { framed } from "./hidden";
+import { front, onShown } from "./inFront";
+
+type Keybindings = ServerConfig["keybindings"];
+
+/** The environment on screen, undefined where none is. */
+const shownEnvironmentIdAtom = Atom.make((get): EnvironmentId | undefined => {
+  get.addFinalizer(onShown(() => get.setSelf(front())));
+  return front();
+}).pipe(Atom.withLabel("spinbox-shown-environment-id"));
+
+/**
+ * Upstream's key bindings outside Spinbox. Framed, those of the workspace on screen, and T3's own
+ * where none is on screen or its config has not arrived.
+ */
+export const ofShownWorkspace =
+  (configAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>) =>
+  (upstreamAtom: Atom.Atom<Keybindings>): Atom.Atom<Keybindings> => {
+    // Selected before merging, as upstream's: unrelated config updates keep the merged array.
+    const customAtom = Atom.make((get) => {
+      const environmentId = get(shownEnvironmentIdAtom);
+      return environmentId === undefined ? null : get(configAtom(environmentId))?.keybindings;
+    });
+    const shownAtom = Atom.make((get) => mergeWithDefaultKeybindings(get(customAtom) ?? []));
+    return Atom.make((get) => get(framed() ? shownAtom : upstreamAtom));
+  };
