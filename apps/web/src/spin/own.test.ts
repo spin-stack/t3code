@@ -41,7 +41,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { environmentSession } from "../state/session";
 import { setShown } from "./inFront";
-import { useSettingsEnvironmentId } from "./own";
+import { useOfShownWorkspace, useSettingsEnvironmentId } from "./own";
 
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");
@@ -158,6 +158,25 @@ describe("the environment that settings open at", () => {
 
   it("outside Spinbox, is the local one, whichever is on screen", () => {
     expect(opened({ framed: false })).toBe(B);
+  });
+});
+
+describe("the environments whose sign-in is welcomed", () => {
+  const Welcomed = () =>
+    [...useOfShownWorkspace(new Map([A, B].map((id) => [id, id]))).keys()].join(" ");
+  const welcomed = (page: { readonly framed: boolean }, shown: EnvironmentId | undefined) => {
+    open(page, []);
+    setShown(shown);
+    return renderToStaticMarkup(createElement(Welcomed));
+  };
+
+  it("framed, are the one on screen", () => {
+    expect(welcomed({ framed: true }, A)).toBe("a");
+    expect(welcomed({ framed: true }, undefined)).toBe("");
+  });
+
+  it("outside Spinbox, are all, whichever is on screen", () => {
+    expect(welcomed({ framed: false }, A)).toBe("a b");
   });
 });
 

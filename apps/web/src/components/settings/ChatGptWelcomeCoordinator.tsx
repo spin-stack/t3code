@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { T, Var } from "gt-react";
 import { useState } from "react";
+import { useOfShownWorkspace } from "../../spin/own";
 import { environmentPresentations } from "../../state/presentation";
 import { providersByEnvironmentIgnoringCheckedAtAtom } from "../../state/server";
 import { OpenAI } from "../Icons";
@@ -29,7 +30,10 @@ function readAcknowledgedProfiles(): string[] {
 }
 
 export function ChatGptWelcomeCoordinator() {
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  // Spinbox: a workspace's sign-in is welcomed in it (spin/own).
+  const presentations = useOfShownWorkspace(
+    useAtomValue(environmentPresentations.presentationsAtom),
+  );
   const providersByEnvironment = useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
   const [acknowledged, setAcknowledged] = useState(readAcknowledgedProfiles);
   const profiles = [...presentations].flatMap(([environmentId, presentation]) =>

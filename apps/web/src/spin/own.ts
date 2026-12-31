@@ -43,6 +43,15 @@ export const useSettingsEnvironmentId = (upstream: EnvironmentId | null): Enviro
   return framed() ? (shown ?? null) : upstream;
 };
 
+/** What is known of each environment: framed, of the one on screen. */
+export function useOfShownWorkspace<A>(
+  byEnvironment: ReadonlyMap<EnvironmentId, A>,
+): ReadonlyMap<EnvironmentId, A> {
+  const shown = useAtomValue(shownEnvironmentIdAtom);
+  if (!framed()) return byEnvironment;
+  return new Map([...byEnvironment].filter(([environmentId]) => environmentId === shown));
+}
+
 /** snapshotAtom, where framed each chat is listed, and asks, in its own workspace. */
 export function withOwnParents(
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
