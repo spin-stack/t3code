@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { buildSpinboxProjectItems, ensuredWorkspace, readSpinboxProjects } from "./projects";
@@ -37,6 +38,7 @@ describe("a new thread on a Spinbox project", () => {
         { id: "p2", name: "web" },
       ],
       start,
+      mSource,
     );
     expect(rows.map((r) => [r.title, r.value])).toEqual([
       ["qboot", "new-thread-in-spinbox:p1"],
