@@ -90,7 +90,7 @@ describe("the workspaces the list shows", () => {
       workspace("w3", { environmentId: "", state: "failed", why: "Its machine could not boot." }),
       workspace("w4", { environmentId: "" }),
     ]);
-    const paired = savedAt(EnvironmentId.make("e-w1"), "https://elsewhere.example/");
+    const paired = savedAt(EnvironmentId.make("e-w1"), "https://w1.agents.spin.example/");
     const pairedByAddress = savedAt(EnvironmentId.make("e-x"), "https://w4.agents.spin.example/");
     expect(notPaired(told, paired).map((e) => e.environment.workspaceId)).toEqual([
       "w2",
