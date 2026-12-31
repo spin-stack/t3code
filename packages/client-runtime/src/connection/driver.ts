@@ -448,6 +448,10 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Routes whose host refused a token in a socket's headers and took it for a ticket: something on
+  // the way drops the headers, so each later socket opens with a ticket.
+  const routesWithoutHeaders = new Set<string>();
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -465,7 +469,10 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        let prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const routeId = connectionRouteId(route.target);
+        let prepared = yield* resolver.prepare(routeEntry(entry, route), {
+          withTicket: routesWithoutHeaders.has(routeId),
+        });
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
@@ -485,15 +492,30 @@ export const make = Effect.gen(function* () {
             (error) =>
               prepared.socketHeaders !== undefined &&
               error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
+              error.reason === "transport" &&
+              (directBearerToken !== undefined ||
+                error.httpStatus === 401 ||
+                error.httpStatus === 403),
             (transportError) =>
               directBearerToken === undefined
-                ? // A failed upgrade does not say why. A ticket's refusal does, renews the token
-                  // where that is what it takes, and a host that reads no headers takes a ticket.
+                ? // The upgrade's refusal does not say why. A ticket's does, and renews the token
+                  // where that is what it takes.
                   Effect.gen(function* () {
+                    const refused = prepared.httpAuthorization;
                     prepared = yield* resolver.prepare(routeEntry(entry, route), {
                       withTicket: true,
                     });
+                    if (
+                      refused?._tag === "Dpop" &&
+                      prepared.httpAuthorization?._tag === "Dpop" &&
+                      prepared.httpAuthorization.accessToken === refused.accessToken
+                    ) {
+                      routesWithoutHeaders.add(routeId);
+                      yield* Effect.logWarning(
+                        "The host refused a token in the socket's headers that it takes for a ticket. This connection opens with tickets from now on.",
+                        { environmentId: prepared.environmentId },
+                      );
+                    }
                     return yield* openSession(prepared);
                   })
                 : probeDirectBearerHandshakeFailure(prepared, directBearerToken, transportError),

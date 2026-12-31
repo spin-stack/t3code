@@ -538,6 +538,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    // What the host answered an upgrade it refused with. A browser's own WebSocket hides it.
+    let refusedStatus: number | undefined;
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -556,6 +558,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
+        ...(refusedStatus === undefined ? {} : { httpStatus: refusedStatus }),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
@@ -579,6 +582,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+      });
+      socket.addEventListener("error", ({ error }) => {
+        const status = (error as { readonly status?: unknown } | null | undefined)?.status;
+        if (typeof status === "number") refusedStatus = status;
       });
       return socket;
     };

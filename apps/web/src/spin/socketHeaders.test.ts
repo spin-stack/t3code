@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Socket from "effect/socket/Socket";
 import { vi } from "vite-plus/test";
 
+import * as ConnectionDriver from "../../../../packages/client-runtime/src/connection/driver";
+import { describeOutdatedHost } from "../../../../packages/client-runtime/src/connection/outdatedHostUpdate";
+import { connectionRoutes } from "../../../../packages/client-runtime/src/connection/routes";
+import { RpcSessionFactory } from "../../../../packages/client-runtime/src/rpc/session";
 import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
 import { carriesSocketHeaders, layerWebSocketConstructor } from "./socketHeaders";
 
@@ -30,14 +36,33 @@ const paired = [
 ];
 const dropped = [Story.Host.dropSockets(workspace, { code: 1012 }), Story.advance("10 seconds")];
 
-/** A page or a server that takes no headers on an upgrade: the socket fails, and says no more. */
-const refuseHeaders = Story.do("refuse a socket with headers", (state) => {
-  const host = state.host(workspace);
-  const open = host.openSocket;
-  vi.spyOn(host, "openSocket").mockImplementation((url, headers) => {
-    host.endpointBehavior().failSocketOpen = headers !== undefined;
-    return open(url, headers);
+const headersSent = Story.do("read the last upgrade", (state) => {
+  expect(state.host(workspace).sockets.at(-1)!.headers).toBeDefined();
+});
+const tickets = (count: number) =>
+  Connection.expectTransport(workspace, { httpRequests: { pathname: TICKET, count } });
+
+/** Fails each socket opened with headers: the server refused it with status, or answered nothing. */
+const failHeaders = (status?: number) =>
+  Story.do("fail a socket with headers", (state) => {
+    const host = state.host(workspace);
+    const open = host.openSocket;
+    vi.spyOn(host, "openSocket").mockImplementation((url, headers) => {
+      host.endpointBehavior().failSocketOpen = headers !== undefined;
+      const socket = open(url, headers);
+      const listen = socket.addEventListener.bind(socket);
+      socket.addEventListener = (type, listener) =>
+        listen(type, (event) =>
+          listener(
+            type === "error" && status ? Object.assign({ error: { status } }, event) : event,
+          ),
+        );
+      return socket;
+    });
   });
+const takeHeaders = Story.do("take a socket with headers", (state) => {
+  vi.mocked(state.host(workspace).openSocket).mockRestore();
+  state.host(workspace).endpointBehavior().failSocketOpen = false;
 });
 
 describe("a workspace's socket", () => {
@@ -70,13 +95,30 @@ describe("a workspace's socket", () => {
     ),
   );
 
-  it.effect("takes a ticket after headers failed, and says why the server refuses one", () =>
-    pairedIn({ spinboxSocketHeaders: () => true })(
+  it.effect("opens with tickets once its headers were refused, and warns of it once", () => {
+    const warned: Array<unknown> = [];
+    const log = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warned.push(message);
+    });
+    return pairedIn({ spinboxSocketHeaders: () => true })(
       ...paired,
-      refuseHeaders,
+      failHeaders(401),
       ...dropped,
       Story.Client.awaitConnected(workspace, { minGeneration: 2 }),
-      Connection.expectTransport(workspace, { httpRequests: { pathname: TICKET, count: 1 } }),
+      tickets(1),
+      ...dropped,
+      Story.Client.awaitConnected(workspace, { minGeneration: 3 }),
+      tickets(2),
+      Story.do("count the sockets opened with headers", (state) => {
+        const { sockets } = state.host(workspace);
+        expect(sockets.map(({ headers }) => headers !== undefined)).toEqual([
+          true, // paired
+          true, // refused
+          false,
+          false,
+        ]);
+        expect(warned).toHaveLength(1);
+      }),
       Auth.setHostFault(workspace, {
         wsTicket: { status: 401, credentialFailureReason: "session_revoked" },
       }),
@@ -86,6 +128,67 @@ describe("a workspace's socket", () => {
         phase: "blocked",
         failure: { reason: "authentication", failureCause: "session_revoked" },
       }),
+    ).pipe(Effect.provide(Logger.layer([log])));
+  });
+
+  it.effect(
+    "keeps its headers, and asks for no ticket, where the server could not be reached",
+    () =>
+      pairedIn({ spinboxSocketHeaders: () => true })(
+        ...paired,
+        failHeaders(),
+        ...dropped,
+        Story.Client.awaitPhase(workspace, "backoff"),
+        takeHeaders,
+        Story.advance("30 seconds"),
+        Story.Client.awaitConnected(workspace, { minGeneration: 2 }),
+        headersSent,
+        tickets(0),
+      ),
+  );
+
+  it.effect("keeps its headers where it was the token the server refused", () =>
+    pairedIn({ spinboxSocketHeaders: () => true })(
+      ...paired,
+      failHeaders(401),
+      Auth.setHostFault(workspace, { wsTicket: { status: 401, once: true } }),
+      ...dropped,
+      Story.Client.awaitConnected(workspace, { minGeneration: 2 }),
+      tickets(2), // the refused token's, and the renewed one's
+      takeHeaders,
+      ...dropped,
+      Story.Client.awaitConnected(workspace, { minGeneration: 3 }),
+      headersSent,
+      tickets(2),
+    ),
+  );
+
+  // Neither opens the session a refusal of the headers would fall back from.
+  it.effect("has a route's check and an outdated host's update take a ticket", () =>
+    pairedIn({ spinboxSocketHeaders: () => true })(
+      ...paired,
+      tickets(0),
+      Story.do("reach the host to update it", (state) =>
+        describeOutdatedHost(workspace.environmentId).pipe(
+          Effect.asVoid,
+          Effect.provide(state.runtimeContext()),
+        ),
+      ),
+      tickets(1),
+      Story.do("check the route", (state) =>
+        Effect.gen(function* () {
+          const entries = yield* SubscriptionRef.get(state.registry().entries);
+          const entry = entries.get(workspace.environmentId)!;
+          const driver = yield* ConnectionDriver.make;
+          expect(yield* driver.preflight(entry, connectionRoutes(entry)[0]!)).toBe("ready");
+        }).pipe(
+          Effect.provideService(RpcSessionFactory, {
+            connect: () => Effect.die("a check opens no session"),
+          }),
+          Effect.provide(state.runtimeContext()),
+        ),
+      ),
+      tickets(2),
     ),
   );
 
