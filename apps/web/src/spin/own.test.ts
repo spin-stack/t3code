@@ -4,6 +4,8 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ShellSnapshot,
@@ -24,10 +26,18 @@ import { setClientTelemetryTier } from "../cloud/publicConfig";
 import { environmentCatalog } from "../connection/catalog";
 import { analyticsDevice } from "../connection/platform";
 import { resolveShortcutCommand } from "../keybindings";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
-import { environmentPresentations } from "../state/presentation";
+import {
+  environmentServerConfigsAtom,
+  primaryServerKeybindingsAtom,
+  serverEnvironment,
+} from "../state/server";
+import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { makeThreadFixture } from "../test-fixtures";
+import { readNewThreadProject } from "../lib/newThreadProject";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentProjects } from "../state/projects";
+import { environmentSession } from "../state/session";
 import { setShown } from "./inFront";
 
 const A = EnvironmentId.make("a");
@@ -253,4 +263,55 @@ describe("the id a connection gives the server for its analytics", () => {
       expect(yield* ids({ framed: false })).toEqual([device, device]);
     }),
   );
+});
+
+describe("a new chat asked for in a workspace where no agent is signed in", () => {
+  const project = (environmentId: EnvironmentId) =>
+    ({
+      environmentId,
+      id: "project",
+      title: "ledger",
+      workspaceRoot: "/home/agent/ledger",
+      repositoryIdentity: { canonicalKey: "git.invalid/ledger" },
+      updatedAt: "2026-12-31T00:00:00.000Z",
+    }) as unknown as EnvironmentProject;
+  const provider = (status: string) => ({
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    status,
+    auth: { status: status === "ready" ? "authenticated" : "unauthenticated" },
+    models: [],
+  });
+  /** Where one asked for in A opens. */
+  const opensIn = (page: { readonly framed: boolean }) => {
+    const session = AsyncResult.success({
+      authenticated: true,
+      scopes: AuthStandardClientScopes,
+    } as unknown as AuthSessionState);
+    open(page, [
+      [environmentProjects.projectsAtom, [project(A), project(B)]],
+      [environmentSummaries.connectedEnvironmentIdsAtom, [A, B]],
+      ...[A, B].map((id) => [environmentSession.sessionStateAtom(id), session] as const),
+      [
+        environmentServerConfigsAtom,
+        new Map([
+          [A, { providers: [provider("error")] }],
+          [B, { providers: [provider("ready")] }],
+        ]),
+      ],
+    ]);
+    using _registry = vi
+      .spyOn(appAtomRegistry, "get")
+      .mockImplementation((atom) => registry.get(atom));
+    return readNewThreadProject(project(A)).environmentId;
+  };
+
+  it("framed, opens in that workspace", () => {
+    expect(opensIn({ framed: true })).toBe(A);
+  });
+
+  it("outside Spinbox, opens where upstream's does", () => {
+    expect(opensIn({ framed: false })).toBe(B);
+  });
 });
