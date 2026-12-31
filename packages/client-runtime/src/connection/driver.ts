@@ -465,25 +465,38 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        let prepared = yield* resolver.prepare(routeEntry(entry, route));
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
+        const openSession = Effect.fnUntraced(function* (prepared: PreparedConnection) {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
           yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
           yield* opened.ready;
           return opened;
-        }).pipe(
+        });
+        const headersScope = yield* Scope.fork(yield* Effect.scope);
+        const session = yield* openSession(prepared).pipe(
+          Scope.provide(headersScope),
+          Effect.onError((cause) => Scope.close(headersScope, Exit.failCause(cause))),
           Effect.catchIf(
             (error) =>
-              directBearerToken !== undefined &&
+              prepared.socketHeaders !== undefined &&
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              directBearerToken === undefined
+                ? // A failed upgrade does not say why. A ticket's refusal does, renews the token
+                  // where that is what it takes, and a host that reads no headers takes a ticket.
+                  Effect.gen(function* () {
+                    prepared = yield* resolver.prepare(routeEntry(entry, route), {
+                      withTicket: true,
+                    });
+                    return yield* openSession(prepared);
+                  })
+                : probeDirectBearerHandshakeFailure(prepared, directBearerToken, transportError),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
@@ -517,7 +530,7 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      resolver.prepare(routeEntry(entry, route), { withTicket: true }),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });
