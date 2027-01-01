@@ -1,6 +1,6 @@
-// A chat of a project that no workspace open in this client is of begins with no server behind it. Its
-// draft names the stand-in: the id of an environment the catalog never holds, so no list shows it, no
-// connection is made to it and nothing of it is saved. What is read by id answers for it: the project
+// A chat of a project that no workspace open here is of begins with no server behind it. Its draft names the
+// stand-in, the id of an environment the catalog never holds: in no list, and never connected to. T3 saves that
+// id with the draft and as the last project used, as it does any. What is read by id answers for it: the project
 // here, the models in standInEnvironment. Sending has Spinbox give a workspace (draftWorkspace).
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";

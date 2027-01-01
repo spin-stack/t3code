@@ -3,10 +3,9 @@ import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/conn
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { DraftId } from "../composerDraftStore";
 import type { SpinboxEnvironment } from "./environments";
 import {
-  createDraftWorkspaces,
+  opensAgain,
   previewedWorkspace,
   spinboxProjectAt,
   startsWhereSpinboxPicks,
@@ -64,31 +63,21 @@ describe("the project Spinbox picks a workspace of", () => {
   });
 });
 
-describe("making a draft's workspace", () => {
-  const ref = { environmentId, projectId: "t3-project" } as never;
+describe("the workspace a draft asked for before", () => {
+  const made = { workspaceId: "w2", projectId: "p1", state: "ready" } as SpinboxEnvironment;
 
-  it("asks Spinbox once for a draft sent again after its workspace did not open", async () => {
-    const draftId = "draft-again" as DraftId;
-    const ensure = vi.fn(async (_: string) => "w2");
-    const open = vi.fn(async (_: string) => ref);
-    open.mockRejectedValueOnce(new Error("not paired"));
-    const make = createDraftWorkspaces({ ensure, open });
-    await expect(make(draftId, "p1")).rejects.toThrow("not paired");
-    await expect(make(draftId, "p1")).resolves.toBe(ref);
-    expect(ensure.mock.calls).toEqual([["p1"]]);
-    expect(open.mock.calls).toEqual([["w2"], ["w2"]]);
+  it("is opened again for a message of its project", () => {
+    expect(opensAgain("w2", "p1", [made])).toBe("w2");
+    expect(opensAgain("w2", "p1", [{ ...made, state: "asleep" }])).toBe("w2");
   });
 
-  it("asks again where Spinbox refused, and opens nothing", async () => {
-    const draftId = "draft-refused" as DraftId;
-    const ensure = vi.fn(async (_: string) => "w3");
-    ensure.mockRejectedValueOnce(new Error("no access to the project"));
-    const open = vi.fn(async (_: string) => ref);
-    const make = createDraftWorkspaces({ ensure, open });
-    await expect(make(draftId, "p1")).rejects.toThrow("no access to the project");
-    expect(open).not.toHaveBeenCalled();
-    await make(draftId, "p1");
-    expect(ensure).toHaveBeenCalledTimes(2);
+  it.each([
+    ["the draft asked for none", undefined, "p1", [made]],
+    ["the draft is of another project now", "w2", "p2", [made]],
+    ["it was deleted", "w2", "p1", []],
+    ["it failed", "w2", "p1", [{ ...made, state: "failed" as const }]],
+  ])("is not where %s", (_, workspaceId, projectId, told) => {
+    expect(opensAgain(workspaceId, projectId, told)).toBe(undefined);
   });
 });
 
