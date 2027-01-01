@@ -1,7 +1,7 @@
 // A new thread starts in the workspace Spinbox picks: the draft names it (window.spinboxEnsurePreview), and
-// sending asks for it (window.spinboxEnsure), moves the draft there and sends. Beside another thread it has
-// a worktree of its own (window.spinboxThreadBase). A workspace chosen for a thread, in the composer or by
-// what opened it, is kept, and so is its checkout: T3's "manual" choice of an environment.
+// sending asks for it (window.spinboxEnsure), moves the draft there, from a stand-in too (standIn), and
+// sends. Beside another thread it has a worktree of its own (window.spinboxThreadBase). A workspace chosen,
+// in the composer or by what opened it, is kept, and so is its checkout: T3's "manual" environment.
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -30,6 +30,8 @@ import {
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import { chooseWorkspace } from "./newThread";
 import { ensuredWorkspace } from "./projects";
+import { isStandIn } from "./standIn";
+import { STAND_IN_MODEL } from "./standInEnvironment";
 
 type Draft = Pick<
   DraftSessionState,
@@ -176,14 +178,15 @@ export function useSpinboxDraftWorkspace(
   const open = useOpenSpinboxEnvironment();
   const router = useRouter();
   const [makingFor, setMakingFor] = useState<DraftId | null>(null);
-  const dir = useProject(
-    draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null,
-  )?.workspaceRoot;
+  const project = useProject(draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null);
+  const standsIn = draft !== null && isStandIn(draft.environmentId);
   const projectId =
     draft && draftId && !draft.promotedTo
-      ? spinboxProjectAt(draft.environmentId, dir, environments, catalog)
+      ? standsIn
+        ? project?.id
+        : spinboxProjectAt(draft.environmentId, project?.workspaceRoot, environments, catalog)
       : undefined;
-  const starts = draft !== null && startsWhereSpinboxPicks(draft);
+  const starts = draft !== null && (standsIn || startsWhereSpinboxPicks(draft));
   const [picked, setPicked] = useState<{
     readonly projectId: string;
     readonly workspaceId: string | null | undefined;
@@ -271,6 +274,12 @@ export function useSpinboxDraftWorkspace(
   };
   const make = () => {
     setMakingFor(draftId);
+    // What the composer shows is what the thread runs on, whatever the workspace's T3 would pick. Now,
+    // since a model set while the send waits is an edit, which stops it (watchComposerSendEdits).
+    const { getComposerDraft, setModelSelection } = useComposerDraftStore.getState();
+    if (standsIn && !getComposerDraft(draftId)?.activeProvider) {
+      setModelSelection(draftId, STAND_IN_MODEL);
+    }
     return move()
       .catch((error: unknown) => {
         toastManager.add(

@@ -382,6 +382,7 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
+import { isStandIn } from "../../spin/standIn";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -3108,7 +3109,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
       submissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      // Spinbox: with no workspace yet, sending is what makes one (spin/standIn).
+      (!isStandIn(environmentId) &&
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();
       return false;
