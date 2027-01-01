@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
 import { APP_VERSION } from "../branding";
 import type { EnvironmentPresentation } from "../state/environments";
-import { STAND_IN } from "./standIn";
+import { STAND_IN, startsOnModel } from "./standIn";
 
 const readCapabilities = Schema.decodeUnknownSync(ModelCapabilities);
 
@@ -28,7 +28,7 @@ interface ManifestModel {
   readonly profile?: string;
 }
 
-const models = ({ defaults, profiles, models }: Manifest): ServerProviderModel[] => {
+const models = ({ profiles, models }: Manifest, starts: string): ServerProviderModel[] => {
   const byName: Readonly<Record<string, { readonly capabilities?: unknown }>> = profiles;
   return models.map((model: ManifestModel) => {
     const capabilities = model.profile ? byName[model.profile]?.capabilities : undefined;
@@ -37,7 +37,7 @@ const models = ({ defaults, profiles, models }: Manifest): ServerProviderModel[]
       name: model.name,
       ...(model.aliases ? { aliases: model.aliases } : {}),
       isCustom: false,
-      ...(model.slug === defaults.chat ? { isDefault: true } : {}),
+      ...(model.slug === starts ? { isDefault: true } : {}),
       ...(model.status === "legacy" ? { isLegacy: true } : {}),
       capabilities: capabilities ? readCapabilities(capabilities) : null,
     };
@@ -53,7 +53,7 @@ const provider = (driver: "claudeAgent" | "codex"): ServerProvider => ({
   status: "ready",
   auth: { status: "unknown" },
   checkedAt: "1970-01-01T00:00:00.000Z",
-  models: models(manifest.providers[driver]),
+  models: models(manifest.providers[driver], startsOnModel(driver)),
   slashCommands: [],
   skills: [],
 });
