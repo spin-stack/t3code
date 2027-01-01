@@ -493,11 +493,16 @@ export function createSpinboxOpener(deps: {
    */
   readonly forget: (environmentId: EnvironmentId, routeId: string) => Promise<unknown>;
 }) {
-  const pair = async (environment: SpinboxEnvironment): Promise<Opened> => {
+  const pair = async (environment: SpinboxEnvironment, { to }: SpinboxLanding): Promise<Opened> => {
     if (!window.spinboxPair) throw new Error("This client is not framed by Spinbox.");
     // Before the pairing: its connection can be up before T3 answers that it is saved.
     unproven.add(environment.workspaceId);
-    const pairingUrl = await window.spinboxPair(environment.workspaceId);
+    // drawn: a message sent from a draft waits in its thread, which the page covers only to say what
+    // stopped it.
+    const ask: (workspaceId: string, drawn?: true) => Promise<string> = window.spinboxPair;
+    const pairingUrl = await (to === "here"
+      ? ask(environment.workspaceId, true)
+      : ask(environment.workspaceId));
     // Without the id the page told, which can be old, or another workspace's. T3 goes by the one the
     // server answers, and refuses one saved at another address before it spends the code. Its words
     // for that lead to a settings page Spinbox hides.
@@ -526,7 +531,7 @@ export function createSpinboxOpener(deps: {
     if (landing.to === "shown" && !landing.came && !chatAsks(wokenByChat, workspaceId)) {
       return { environmentId: saved ?? landing.environmentId, environment, paired: false };
     }
-    return pair(environment);
+    return pair(environment, landing);
   };
   const shared = (workspaceId: string, start: () => Promise<Opened>): Promise<Opened> => {
     const under = opening.get(workspaceId);
@@ -603,7 +608,7 @@ export function createSpinboxOpener(deps: {
       if (landing.to === "shown" && !joined) {
         if (unproven.has(workspaceId) || !chatAsks(repairedByChat, workspaceId)) return opened;
       }
-      const again = await shared(workspaceId, () => pair(opened.environment));
+      const again = await shared(workspaceId, () => pair(opened.environment, landing));
       if (again.environmentId === opened.environmentId) await landed.catch(() => land(again));
       else {
         landed.catch(() => {});

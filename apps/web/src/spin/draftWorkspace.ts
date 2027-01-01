@@ -13,13 +13,21 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
+import { optimisticMessageAttachments } from "../components/ChatView.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { type DraftId, type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
+import {
+  type ComposerThreadDraftState,
+  type DraftId,
+  type DraftSessionState,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
+import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject } from "../state/entities";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { waitForAtomValue } from "../state/waitForAtomValue";
+import type { ChatMessage } from "../types";
 import {
   projectAt,
   savedEnvironmentId,
@@ -139,6 +147,31 @@ export async function threadBase(workspaceId: string): Promise<ThreadBase> {
   }
 }
 
+/** A message sent from a draft, in its thread while its workspace is on its way. */
+export interface SentAhead {
+  readonly message: ChatMessage;
+  /** What it waits for, in a few words. */
+  readonly waitsFor: string;
+}
+
+/** The message a draft is sent with. A video in it has no preview: nothing here would release it. */
+function messageOf({ prompt, images, files }: ComposerThreadDraftState): ChatMessage {
+  const now = new Date().toISOString();
+  return {
+    id: newMessageId(),
+    role: "user",
+    text: prompt.trim(),
+    attachments: optimisticMessageAttachments([
+      ...images,
+      ...files.map((file) => ({ ...file, file: null })),
+    ]),
+    runId: null,
+    createdAt: now,
+    updatedAt: now,
+    streaming: false,
+  };
+}
+
 export interface SpinboxDraftWorkspace {
   /** Has Spinbox pick the draft's workspace: the composer's choice. Undefined where Spinbox picks
    * none: a sent thread, or a workspace of no project. */
@@ -149,6 +182,10 @@ export interface SpinboxDraftWorkspace {
   /** Has Spinbox give the draft its workspace and moves the draft there, answering whether to send
    * it now. */
   readonly make: (() => Promise<boolean>) | undefined;
+  /** The message that waits for make, from then until settle. */
+  readonly sent: SentAhead | undefined;
+  /** The send make was asked for has ended: T3 shows its message, or it is in the composer alone. */
+  readonly settle: () => void;
 }
 
 /**
@@ -177,6 +214,11 @@ export function useSpinboxDraftWorkspace(
   const open = useOpenSpinboxEnvironment();
   const router = useRouter();
   const [makingFor, setMakingFor] = useState<DraftId | null>(null);
+  const [ahead, setAhead] = useState<{
+    readonly draftId: DraftId;
+    readonly message: ChatMessage;
+    readonly workspaceId?: string;
+  } | null>(null);
   const project = useProject(draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null);
   const standsIn = draft !== null && isStandIn(draft.environmentId);
   const projectId =
@@ -209,8 +251,20 @@ export function useSpinboxDraftWorkspace(
       window.removeEventListener("spinbox:environments", ask);
     };
   }, [projectId, starts]);
+  const settle = () => setAhead((current) => (current?.draftId === draftId ? null : current));
+  const sentTo = environments.find((e) => e.workspaceId === ahead?.workspaceId);
+  const sent =
+    ahead === null || ahead.draftId !== draftId
+      ? undefined
+      : {
+          message: ahead.message,
+          waitsFor:
+            sentTo?.state === "ready"
+              ? m(msg("Starting the agent"))
+              : m(msg("Starting your workspace")),
+        };
   if (draftId === null || draft === null || projectId === undefined) {
-    return { choose: undefined, label: undefined, making: false, make: undefined };
+    return { choose: undefined, label: undefined, making: false, make: undefined, sent, settle };
   }
   const making = makingFor === draftId;
   const onScreen = () =>
@@ -220,6 +274,7 @@ export function useSpinboxDraftWorkspace(
   const draftWorkspace = createDraftWorkspaces({
     ensure: async (id) => ensuredWorkspace(await window.spinboxEnsure?.(id)),
     open: async (workspaceId) => {
+      setAhead((current) => (current?.draftId === draftId ? { ...current, workspaceId } : current));
       const opened = await open(workspaceId, { to: "here" });
       if ("error" in opened) throw new Error(opened.error);
       const project = await projectAt(opened.environmentId, opened.environment.dir);
@@ -276,8 +331,15 @@ export function useSpinboxDraftWorkspace(
     // What the composer shows is what the thread runs on, whatever the workspace's T3 would pick. Now,
     // since a model set while the send waits is an edit, which stops it (watchComposerSendEdits).
     const { getComposerDraft, setModelSelection } = useComposerDraftStore.getState();
-    if (standsIn && project && !getComposerDraft(draftId)?.activeProvider) {
+    const composer = getComposerDraft(draftId);
+    if (composer) setAhead({ draftId, message: messageOf(composer) });
+    if (standsIn && project && !composer?.activeProvider) {
       setModelSelection(draftId, project.defaultModelSelection);
+    }
+    // One that failed will not start, asked again: Spinbox picks another.
+    const before = made.get(draftId);
+    if (environments.some((e) => e.workspaceId === before && e.state === "failed")) {
+      made.delete(draftId);
     }
     return move()
       .catch((error: unknown) => {
@@ -311,5 +373,7 @@ export function useSpinboxDraftWorkspace(
     label: starts ? (pickedLabel ?? m(msg("Workspace Spinbox picks"))) : undefined,
     making,
     make: starts ? make : undefined,
+    sent,
+    settle,
   };
 }

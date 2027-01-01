@@ -42,7 +42,7 @@ import { render, stubGlobal } from "../../test/render";
 
 // Whether Spinbox frames the client is read as it loads (noPrimary.ts), so before any import.
 const pair = vi.hoisted(() => {
-  const asked = vi.fn<(workspaceId: string) => Promise<string>>();
+  const asked = vi.fn<(workspaceId: string, drawn?: boolean) => Promise<string>>();
   window.spinboxPair = asked;
   return asked;
 });
@@ -307,6 +307,22 @@ async function openAgents({
   };
 }
 
+/** The messages the thread on screen shows as the person's. */
+const messages = () =>
+  [...document.querySelectorAll('[data-message-role="user"]')].map((row) => row.textContent);
+/** Each text the app's own live regions (lib/announce) are given while it is in use. */
+function hear() {
+  const heard: string[] = [];
+  const observer = new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      const region = target instanceof Element ? target.closest("body > [aria-live]") : null;
+      if (region?.textContent) heard.push(region.textContent);
+    }
+  });
+  observer.observe(document.body, { subtree: true, childList: true });
+  return { heard, [Symbol.dispose]: () => observer.disconnect() };
+}
+
 const composer = () => page.getByTestId("composer-editor");
 const place = () => page.getByRole("combobox", { name: "Run on" });
 
@@ -331,7 +347,7 @@ it("a person with a project and no workspace writes at once, and sending makes t
 
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.ensured.mock.calls).toEqual([["p-first"]]);
-  expect(pair.mock.calls).toEqual([[made.workspaceId]]);
+  expect(pair.mock.calls).toEqual([[made.workspaceId, true]]);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
     input: {
@@ -366,12 +382,68 @@ it("a chat begun beside an open workspace runs in the one made for its project, 
 
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.ensured.mock.calls).toEqual([["p-second"]]);
-  expect(pair.mock.calls).toEqual([[made.workspaceId]]);
+  expect(pair.mock.calls).toEqual([[made.workspaceId, true]]);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
     input: { projectId: made.projectId },
   });
   expect(saved()).toEqual([ENVIRONMENT_ID, made.environmentId]);
+});
+
+it("a message sent stays in its thread, over what it waits for, until T3 has it", async () => {
+  const makes = Promise.withResolvers<void>();
+  const pairs = Promise.withResolvers<string>();
+  await using app = await openAgents({
+    projects: [{ id: "p-eighth", name: "Web" }],
+    ensure: () => makes.promise,
+  });
+  pair.mockReturnValue(pairs.promise);
+  using aloud = hear();
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByText("Starting your workspace, 2s")).toBeVisible();
+  expect(messages()).toEqual([expect.stringContaining(words)]);
+  await expect.element(composer()).not.toHaveTextContent(words);
+  await shot("no-workspace-sent");
+
+  makes.resolve();
+  await expect.element(page.getByText(/^Starting the agent, \d+s$/)).toBeVisible();
+  expect(messages()).toEqual([expect.stringContaining(words)]);
+  await expect.poll(() => aloud.heard).toEqual(["Starting your workspace", "Starting the agent"]);
+  expect(app.launched).toEqual([]);
+
+  pairs.resolve(`${made.origin}/pair#token=code`);
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input.initialMessage?.text).toBe(words);
+  await expect.element(page.getByText(/^Starting the agent/)).not.toBeInTheDocument();
+  expect(messages()).toEqual([expect.stringContaining(words)]);
+  await expect.element(composer()).not.toHaveTextContent(words);
+  await expect.element(composer()).toHaveFocus();
+});
+
+it("a message whose workspace failed is back in the composer, and sent again goes to another", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-ninth", name: "Web" }] });
+  const words = "Say what this repository is about";
+  await app.write(words);
+  pair.mockImplementationOnce(async () => {
+    const [told] = window.spinboxEnvironments as ReadonlyArray<object>;
+    window.spinboxEnvironments = [{ ...told, state: "failed", why: "No machine had room." }];
+    window.dispatchEvent(new Event("spinbox:environments"));
+    throw new Error("made failed: No machine had room.");
+  });
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByText("made failed: No machine had room.")).toBeVisible();
+  await expect.element(composer()).toHaveTextContent(words);
+  await expect.element(composer()).toHaveFocus();
+  expect(messages()).toEqual([]);
+
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input.initialMessage?.text).toBe(words);
+  expect(app.ensured).toHaveBeenCalledTimes(2);
 });
 
 it("a workspace refused, then a passkey refused, are said, and the words stay until they are sent", async () => {
@@ -406,7 +478,10 @@ it("a workspace refused, then a passkey refused, are said, and the words stay un
   expect(app.launched[0]?.environmentId).toBe(made.environmentId);
   // The workspace made before the passkey was refused is the one opened: no second one is asked for.
   expect(app.ensured).toHaveBeenCalledTimes(2);
-  expect(pair.mock.calls).toEqual([[made.workspaceId], [made.workspaceId]]);
+  expect(pair.mock.calls).toEqual([
+    [made.workspaceId, true],
+    [made.workspaceId, true],
+  ]);
 });
 
 it("a person whose workspace was never opened here writes at once too, and it is the one named", async () => {
@@ -422,7 +497,7 @@ it("a person whose workspace was never opened here writes at once too, and it is
 
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]?.environmentId).toBe(ENVIRONMENT_ID);
-  expect(pair.mock.calls).toEqual([[ledger.workspaceId]]);
+  expect(pair.mock.calls).toEqual([[ledger.workspaceId, true]]);
 });
 
 it("a chat of a person who gave only a ChatGPT plan starts on Codex, and is sent to it", async () => {
