@@ -31,6 +31,7 @@ import { setClientTelemetryTier } from "../cloud/publicConfig";
 import { subscribeMovedComposerDrafts, useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { analyticsDevice } from "../connection/platform";
+import { pickHomeProject } from "../homeDraft";
 import { resolveShortcutCommand } from "../keybindings";
 import {
   environmentServerConfigsAtom,
@@ -390,6 +391,52 @@ describe("a new chat asked for in a workspace where no agent is signed in", () =
   });
 
   it("outside Spinbox, opens where upstream's does", () => {
+    expect(opensIn({ framed: false })).toBe(B);
+  });
+});
+
+describe("the project whose new chat the home page opens", () => {
+  const project = (environmentId: EnvironmentId, updatedAt: string) =>
+    ({
+      environmentId,
+      id: "project",
+      title: environmentId,
+      workspaceRoot: "/workspace",
+      updatedAt,
+      createdAt: updatedAt,
+    }) as unknown as EnvironmentProject;
+
+  /** Whose it is, with B's server saying the later date, once A's chat was on screen. */
+  const opensIn = (
+    page: { readonly framed: boolean },
+    connectedEnvironmentIds: readonly EnvironmentId[] = [A, B],
+  ) => {
+    open(page, []);
+    const kept = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    };
+    vi.stubGlobal("window", { ...window, localStorage });
+    setShown(A);
+    setShown(undefined);
+    return pickHomeProject({
+      projects: [project(A, "2026-12-30T00:00:00.000Z"), project(B, "2099-01-01T00:00:00.000Z")],
+      threads: [],
+      connectedEnvironmentIds,
+      primary: null,
+    })?.environmentId;
+  };
+
+  it("framed, is of the workspace last on screen", () => {
+    expect(opensIn({ framed: true })).toBe(A);
+  });
+
+  it("framed, is of one connected where that one is not", () => {
+    expect(opensIn({ framed: true }, [B])).toBe(B);
+  });
+
+  it("outside Spinbox, is the latest, as upstream's", () => {
     expect(opensIn({ framed: false })).toBe(B);
   });
 });
