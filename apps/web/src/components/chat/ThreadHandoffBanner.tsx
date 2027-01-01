@@ -27,6 +27,7 @@ import {
 } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
+import { framed } from "../../spin/hidden";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -62,7 +63,8 @@ export function ThreadHandoffFollower({
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
-  if (environmentTurnedOff(catalog, handoff.environmentId)) return null;
+  // Spinbox: a workspace's server does not move the person to another's chat; the banner offers it.
+  if (framed() || environmentTurnedOff(catalog, handoff.environmentId)) return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
   return connected.includes(handoff.environmentId) ? (
     <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
