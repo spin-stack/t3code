@@ -50,12 +50,12 @@ import {
 import { render, stubGlobal } from "../../test/render";
 
 /** The other workspace's server: what it binds keys to, whether Codex there is signed in with a
- * ChatGPT plan, its own chat, and when that asks for approval. */
+ * ChatGPT plan, its own chat, and what it says of that later. */
 const other = vi.hoisted(() => ({
   keybindings: [] as KeybindingRule[],
   chatGptPlan: false,
   chat: undefined as ThreadId | undefined,
-  asked: Promise.withResolvers<void>(),
+  says: Promise.withResolvers<Partial<OrchestrationV2ThreadShell>>(),
 }));
 const OTHER = EnvironmentId.make("environment-other");
 const REQUEST = {
@@ -81,27 +81,27 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     environmentId: EnvironmentId,
     items: Stream.Stream<OrchestrationV2ShellStreamItem>,
   ) => {
-    let asking: OrchestrationV2ThreadShell | undefined;
+    let its: OrchestrationV2ThreadShell | undefined;
     const own = Stream.map(items, (item) => {
       if (item.kind !== "snapshot") return item;
       const { threads } = item.snapshot;
-      asking = threads.find(({ id }) => id === other.chat);
-      const theirs = threads.filter((thread) => thread === asking);
-      const ours = threads.filter((thread) => thread !== asking);
+      its = threads.find(({ id }) => id === other.chat);
+      const theirs = threads.filter((thread) => thread === its);
+      const ours = threads.filter((thread) => thread !== its);
       const snapshot = { ...item.snapshot, threads: environmentId === OTHER ? theirs : ours };
       return { ...item, snapshot };
     });
     if (environmentId !== OTHER || other.chat === undefined) return own;
-    const asks = Effect.map(
-      Effect.promise(() => other.asked.promise),
-      (): OrchestrationV2ShellStreamItem => ({
+    const said = Effect.map(
+      Effect.promise(() => other.says.promise),
+      (says): OrchestrationV2ShellStreamItem => ({
         kind: "thread.updated",
         sequence: 1_000,
         location: "active",
-        thread: { ...asking!, status: "running", pendingRuntimeRequest: REQUEST },
+        thread: { ...its!, ...says },
       }),
     );
-    return Stream.merge(own, Stream.fromEffect(asks));
+    return Stream.merge(own, Stream.fromEffect(said));
   };
   const connect: FakeDriver["connect"] = (entry) =>
     Effect.map(fakeDriver.connect(entry), (lease) => {
@@ -294,7 +294,7 @@ it("framed, a chat asks for approval in its own workspace", async () => {
   const row = (name: string) => page.getByRole("button", { name });
   await expect.element(row(`${theirs.title}, ${OTHER}`)).toBeVisible();
 
-  other.asked.resolve();
+  other.says.resolve({ status: "running", pendingRuntimeRequest: REQUEST });
   await expect.element(row(`${theirs.title}, Approval, ${OTHER}`)).toBeVisible();
   await expect.element(page.getByText("Approval needed", { exact: true })).toBeVisible();
   // What the notification calls the chat.
@@ -306,4 +306,23 @@ it("framed, a chat asks for approval in its own workspace", async () => {
   await expect
     .element(page.getByRole("region", { name: `Approval from ${theirs.title}` }))
     .not.toBeInTheDocument();
+});
+
+it("framed, a chat its server says moved to another workspace stays on screen", async () => {
+  const [theirs, ours] = [threadWithHistory("own-moved", 1), threadWithHistory("own-kept", 1)];
+  other.chat = theirs.id;
+  other.says = Promise.withResolvers();
+  await using app = await openApp(OTHER, [theirs, ours]);
+
+  other.says.resolve({
+    handoff: {
+      state: "departed",
+      handoffId: "own-move",
+      environmentId: ENVIRONMENT_ID,
+      label: ENVIRONMENT_ID,
+      threadId: ours.id,
+    },
+  });
+  await expect.element(page.getByText(`This thread continues on ${ENVIRONMENT_ID}`)).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(`/${OTHER}/${theirs.id}`);
 });
