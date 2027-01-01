@@ -4,7 +4,6 @@ import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { ModelCapabilities } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -59,14 +58,7 @@ const provider = (driver: "claudeAgent" | "codex"): ServerProvider => ({
   skills: [],
 });
 
-/** Claude first: Spinbox starts a task on it where the task names no model. */
 const PROVIDERS: ReadonlyArray<ServerProvider> = [provider("claudeAgent"), provider("codex")];
-
-/** The model a stand-in's composer shows where none was picked. */
-export const STAND_IN_MODEL: ModelSelection = {
-  instanceId: ProviderInstanceId.make("claudeAgent"),
-  model: manifest.providers.claudeAgent.defaults.chat,
-};
 
 /** providers, and the stand-in's beside them. */
 export const withStandInProviders = (

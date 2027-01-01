@@ -31,7 +31,6 @@ import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRou
 import { chooseWorkspace } from "./newThread";
 import { ensuredWorkspace } from "./projects";
 import { isStandIn } from "./standIn";
-import { STAND_IN_MODEL } from "./standInEnvironment";
 
 type Draft = Pick<
   DraftSessionState,
@@ -277,8 +276,8 @@ export function useSpinboxDraftWorkspace(
     // What the composer shows is what the thread runs on, whatever the workspace's T3 would pick. Now,
     // since a model set while the send waits is an edit, which stops it (watchComposerSendEdits).
     const { getComposerDraft, setModelSelection } = useComposerDraftStore.getState();
-    if (standsIn && !getComposerDraft(draftId)?.activeProvider) {
-      setModelSelection(draftId, STAND_IN_MODEL);
+    if (standsIn && project && !getComposerDraft(draftId)?.activeProvider) {
+      setModelSelection(draftId, project.defaultModelSelection);
     }
     return move()
       .catch((error: unknown) => {
