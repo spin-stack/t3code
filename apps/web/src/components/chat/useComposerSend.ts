@@ -293,6 +293,8 @@ interface ComposerSendInput {
   readonly needsLoadBalancing: boolean;
   /** The draft waits for the workspace refreshBeforeSend has Spinbox pick (spin/draftWorkspace). */
   readonly waitsForWorkspace: boolean;
+  /** A send that waited on refreshBeforeSend has ended, sent or not. */
+  readonly onWaitedSendEnd: () => void;
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
   readonly refreshBeforeSend: DraftEnvironmentRouting["refreshBeforeSend"];
   readonly readPendingEnvironmentChange: DraftEnvironmentRouting["readPendingEnvironmentChange"];
@@ -395,6 +397,7 @@ export function useComposerSend(input: ComposerSendInput) {
     clearUsageLimitsFor,
     needsLoadBalancing,
     waitsForWorkspace,
+    onWaitedSendEnd,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -2098,10 +2101,13 @@ export function useComposerSend(input: ComposerSendInput) {
         ? null
         : refreshBeforeSend(isGitRepo);
     if (refresh === null) return onSend(...args);
-    const { result, draftReady } = await waitBeforeSend(refresh);
-    if (!draftReady) return;
-    if (result === "changed" || !isStillOpen()) return reportDraftChangedBeforeSend();
-    if (result) return onSendLatest(...args);
+    const waitAndSend = async () => {
+      const { result, draftReady } = await waitBeforeSend(refresh);
+      if (!draftReady) return;
+      if (result === "changed" || !isStillOpen()) return reportDraftChangedBeforeSend();
+      if (result) return onSendLatest(...args);
+    };
+    return waitAndSend().finally(onWaitedSendEnd);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {

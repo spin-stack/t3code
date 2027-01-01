@@ -298,6 +298,7 @@ import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/u
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useSpinboxDraftWorkspace } from "../spin/draftWorkspace";
+import { SentAheadWait } from "../spin/SentAheadWait";
 import { isStandIn } from "../spin/standIn";
 import { STAND_IN_ENVIRONMENT, withStandInProviders } from "../spin/standInEnvironment";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -1977,7 +1978,9 @@ export default function ChatView(props: ChatViewProps) {
     ...(serverProjection === null ? {} : { nodes: serverWorkNodes }),
     visibleTurnItems: serverTimelineRows,
   });
-  const draftTimelineEntries = optimisticUserMessages.map(
+  // Until T3 draws the message itself, which it does once its workspace answers.
+  const sentAhead = optimisticUserMessages.length === 0 ? draftWorkspace.sent : undefined;
+  const draftTimelineEntries = (sentAhead ? [sentAhead.message] : optimisticUserMessages).map(
     (message) =>
       ({
         id: message.id,
@@ -3726,6 +3729,7 @@ export default function ChatView(props: ChatViewProps) {
     clearUsageLimitsFor,
     needsLoadBalancing,
     waitsForWorkspace: draftWorkspace.make !== undefined,
+    onWaitedSendEnd: draftWorkspace.settle,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -4388,7 +4392,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
-                  footer={timelineFooter}
+                  footer={sentAhead ? <SentAheadWait {...sentAhead} /> : timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
@@ -4516,8 +4520,8 @@ export default function ChatView(props: ChatViewProps) {
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
-                          inert={queuedRunEdit.isSaving}
-                          aria-busy={queuedRunEdit.isSaving}
+                          inert={queuedRunEdit.isSaving || sentAhead !== undefined}
+                          aria-busy={queuedRunEdit.isSaving || sentAhead !== undefined}
                         >
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
@@ -4575,6 +4579,7 @@ export default function ChatView(props: ChatViewProps) {
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }
+                                promptInThread={sentAhead !== undefined}
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
