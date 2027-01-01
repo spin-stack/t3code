@@ -19,10 +19,33 @@ export function inFront(environmentId: EnvironmentId): boolean {
   return !framed() || environmentId === front();
 }
 
+const LAST = "spinbox:last-workspace";
+
+/** Keeps which workspace's chat was last on screen, past a reload where the browser stores it. */
+function keepLast(environmentId: EnvironmentId): void {
+  try {
+    window.localStorage.setItem(LAST, environmentId);
+  } catch {}
+}
+
+/** projects, where framed those of the workspace last on screen come before the others. */
+export function lastShownFirst<P extends { readonly environmentId: EnvironmentId }>(
+  projects: ReadonlyArray<P>,
+): ReadonlyArray<P> {
+  if (!framed()) return projects;
+  let last: string | null = null;
+  try {
+    last = window.localStorage.getItem(LAST);
+  } catch {}
+  const isLast = (project: P) => Number(project.environmentId === last);
+  return projects.toSorted((a, b) => isLast(b) - isLast(a));
+}
+
 /** Says whose chat, or whose settings, are on screen: undefined where they are no one's. */
 export function setShown(environmentId: EnvironmentId | undefined, page: Page = "chat"): void {
   const before = front();
   shown[page] = environmentId;
+  if (page === "chat" && environmentId !== undefined && framed()) keepLast(environmentId);
   if (!framed() || front() === before) return;
   for (const listener of listeners) listener();
 }
