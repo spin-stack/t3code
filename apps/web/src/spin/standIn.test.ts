@@ -1,10 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
 import { readSpinboxProjects, spinboxProjectsAtom, STAND_IN, withStandIn } from "./standIn";
 import { withStandInProviders } from "./standInEnvironment";
 
@@ -78,25 +77,28 @@ describe("what is read of the stand-in by its id", () => {
     expect(registry.get(spinboxProjectsAtom)).toBe(first);
   });
 
-  // The model the composer shows is the one sent, so it is one the workspace's server has too.
+  // The model the composer shows is the one sent, before anyone knows the version of the workspace's CLI:
+  // one that needs a newer one is refused there.
   it.each([
     ["Claude Code, where the page names no agent", undefined, "claudeAgent"],
     ["the agent the page names", "codex", "codex"],
     ["Claude Code, for one this client does not have", "another", "claudeAgent"],
-  ])("starts a chat on %s, on the model T3 itself picks for it", (_, agent, starts) => {
+  ] as const)("starts a chat on %s, on a model its every version runs", (_, agent, starts) => {
     const tell = page([{ id: "p1", name: "payments" }]);
     const registry = AtomRegistry.make();
     const snapshot = withStandIn(() => Atom.make(null))(STAND_IN);
     onTestFinished(registry.mount(snapshot));
     tell([{ id: "p1", name: "payments", agent }]);
-    const model = DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make(starts)];
-    expect(registry.get(snapshot)?.projects[0]?.defaultModelSelection).toEqual({
-      instanceId: starts,
-      model,
-    });
+    const starting = registry.get(snapshot)?.projects[0]?.defaultModelSelection;
+    expect(starting?.instanceId).toBe(starts);
+    const listed = manifest.providers[starts].models.find((m) => m.slug === starting?.model);
+    expect(listed).toMatchObject({ status: "current" });
+    expect(listed).not.toHaveProperty("adapter");
     const provider = withStandInProviders(new Map())
       .get(STAND_IN)
       ?.find((p) => p.driver === starts);
-    expect(provider?.models.filter((m) => m.isDefault).map((m) => m.slug)).toEqual([model]);
+    expect(provider?.models.filter((m) => m.isDefault).map((m) => m.slug)).toEqual([
+      starting?.model,
+    ]);
   });
 });

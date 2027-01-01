@@ -7,7 +7,6 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
-import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProjectReadFileInput } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -28,7 +27,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { type SpinboxProject, STAND_IN } from "~/spin/standIn";
+import { type SpinboxProject, STAND_IN, startsOnModel } from "~/spin/standIn";
 import {
   answerRpc,
   CLAUDE_PROVIDER,
@@ -38,6 +37,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
+import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
 import { render, stubGlobal } from "../../test/render";
 
 // Whether Spinbox frames the client is read as it loads (noPrimary.ts), so before any import.
@@ -212,7 +212,7 @@ async function openAgents({
         ...CODEX_PROVIDER,
         models: [
           ...CODEX_PROVIDER.models,
-          { slug: DEFAULT_MODEL, name: "GPT-6.3 Astra", isCustom: false, capabilities: null },
+          { slug: startsOnModel("codex"), name: "Codex's", isCustom: false, capabilities: null },
         ],
       },
       {
@@ -430,7 +430,12 @@ it("a chat of a person who gave only a ChatGPT plan starts on Codex, and is sent
     projects: [{ id: "p-seventh", name: "Web", agent: "codex" }],
   });
 
-  await expect.element(page.getByText(/^(GPT-)?6\.3 Astra$/).first()).toBeVisible();
+  // By its name in T3's list, which the composer writes without the "GPT-".
+  const model = startsOnModel("codex");
+  const name = manifest.providers.codex.models.find((m) => m.slug === model)?.name ?? "";
+  await expect
+    .element(page.getByText(name.replace("GPT-", ""), { exact: true }).first())
+    .toBeVisible();
   await shot("no-workspace-chatgpt");
   await app.write("Say what this repository is about");
   await userEvent.keyboard("{Enter}");
@@ -438,7 +443,7 @@ it("a chat of a person who gave only a ChatGPT plan starts on Codex, and is sent
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
-    input: { modelSelection: { instanceId: "codex", model: DEFAULT_MODEL } },
+    input: { modelSelection: { instanceId: "codex", model } },
   });
 });
 

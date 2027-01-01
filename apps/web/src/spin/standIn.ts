@@ -70,14 +70,21 @@ export const isStandIn = (environmentId: EnvironmentId) => environmentId === STA
 export const standInRef = (projectId: string): ScopedProjectRef =>
   scopeProjectRef(STAND_IN, ProjectId.make(projectId));
 
-/** agent's default in T3 Code's own list of models: Claude Code's for one that is not in it, and where
- * Spinbox names none, since Spinbox starts a task on it where the task names no model. */
+/**
+ * The model a chat of agent's starts on: the first current one of T3 Code's own list that no version of
+ * the agent is too old for. The list's default may need a newer one than the workspace has, which nobody
+ * knows before there is one.
+ */
+export const startsOnModel = (agent: "claudeAgent" | "codex"): string => {
+  const { defaults, models } = manifest.providers[agent];
+  return models.find((m) => m.status === "current" && !("adapter" in m))?.slug ?? defaults.chat;
+};
+
+/** Claude Code for an agent this client does not know, and where Spinbox names none, since Spinbox starts
+ * a task on it where the task names no model. */
 const startsOn = (agent: string | undefined): ModelSelection => {
   const known = agent === "codex" ? agent : "claudeAgent";
-  return {
-    instanceId: ProviderInstanceId.make(known),
-    model: manifest.providers[known].defaults.chat,
-  };
+  return { instanceId: ProviderInstanceId.make(known), model: startsOnModel(known) };
 };
 
 const project = ({ id, name, agent }: SpinboxProject): OrchestrationProjectShell => ({
