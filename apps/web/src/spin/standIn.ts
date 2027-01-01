@@ -5,15 +5,21 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+
+import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
 
 /** A project of the person's, as Spinbox tells it. */
 export interface SpinboxProject {
   readonly id: string;
   readonly name: string;
+  /** The agent its chats start on, by T3's id, where Spinbox knows one to have a credential. */
+  readonly agent?: string;
 }
 
 declare global {
@@ -30,7 +36,8 @@ export function readSpinboxProjects(told: unknown): SpinboxProject[] {
   return told.flatMap((p): SpinboxProject[] => {
     if (typeof p !== "object" || p === null) return [];
     const r = p as Record<string, unknown>;
-    return text(r.id) && text(r.name) ? [{ id: r.id, name: r.name }] : [];
+    if (!text(r.id) || !text(r.name)) return [];
+    return [{ id: r.id, name: r.name, ...(text(r.agent) ? { agent: r.agent } : {}) }];
   });
 }
 
@@ -44,7 +51,9 @@ export const spinboxProjectsAtom = Atom.make((get): ReadonlyArray<SpinboxProject
     const kept = Option.getOrUndefined(get.self<ReadonlyArray<SpinboxProject>>()) ?? [];
     const same =
       kept.length === next.length &&
-      kept.every((p, i) => p.id === next[i]?.id && p.name === next[i]?.name);
+      kept.every(
+        (p, i) => p.id === next[i]?.id && p.name === next[i]?.name && p.agent === next[i]?.agent,
+      );
     if (!same) get.setSelf(next);
   };
   page.addEventListener("spinbox:projects", told);
@@ -61,13 +70,23 @@ export const isStandIn = (environmentId: EnvironmentId) => environmentId === STA
 export const standInRef = (projectId: string): ScopedProjectRef =>
   scopeProjectRef(STAND_IN, ProjectId.make(projectId));
 
-const project = ({ id, name }: SpinboxProject): OrchestrationProjectShell => ({
+/** agent's default in T3 Code's own list of models: Claude Code's for one that is not in it, and where
+ * Spinbox names none, since Spinbox starts a task on it where the task names no model. */
+const startsOn = (agent: string | undefined): ModelSelection => {
+  const known = agent === "codex" ? agent : "claudeAgent";
+  return {
+    instanceId: ProviderInstanceId.make(known),
+    model: manifest.providers[known].defaults.chat,
+  };
+};
+
+const project = ({ id, name, agent }: SpinboxProject): OrchestrationProjectShell => ({
   id: ProjectId.make(id),
   title: name,
   // No directory: what reads one is not asked before the workspace is there.
   workspaceRoot: `/${id}`,
   repositoryIdentity: null,
-  defaultModelSelection: null,
+  defaultModelSelection: startsOn(agent),
   scripts: [],
   createdAt: "1970-01-01T00:00:00.000Z",
   updatedAt: "1970-01-01T00:00:00.000Z",

@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProjectReadFileInput } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -27,7 +28,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { STAND_IN } from "~/spin/standIn";
+import { type SpinboxProject, STAND_IN } from "~/spin/standIn";
 import {
   answerRpc,
   CLAUDE_PROVIDER,
@@ -172,7 +173,7 @@ async function openAgents({
   ensure = async () => {},
   has = "none",
 }: {
-  readonly projects: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly projects: ReadonlyArray<SpinboxProject>;
   readonly ensure?: () => Promise<void>;
   readonly has?: "none" | "ledger told" | "ledger open";
 }) {
@@ -207,7 +208,13 @@ async function openAgents({
   const environment = installFakeEnvironment(has === "ledger open" ? [thread] : [], {
     // In a server's order, whose first is what it picks for a thread that names none.
     providers: [
-      CODEX_PROVIDER,
+      {
+        ...CODEX_PROVIDER,
+        models: [
+          ...CODEX_PROVIDER.models,
+          { slug: DEFAULT_MODEL, name: "GPT-6.3 Astra", isCustom: false, capabilities: null },
+        ],
+      },
       {
         ...CLAUDE_PROVIDER,
         models: [
@@ -416,6 +423,23 @@ it("a person whose workspace was never opened here writes at once too, and it is
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]?.environmentId).toBe(ENVIRONMENT_ID);
   expect(pair.mock.calls).toEqual([[ledger.workspaceId]]);
+});
+
+it("a chat of a person who gave only a ChatGPT plan starts on Codex, and is sent to it", async () => {
+  await using app = await openAgents({
+    projects: [{ id: "p-seventh", name: "Web", agent: "codex" }],
+  });
+
+  await expect.element(page.getByText(/^(GPT-)?6\.3 Astra$/).first()).toBeVisible();
+  await shot("no-workspace-chatgpt");
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: made.environmentId,
+    input: { modelSelection: { instanceId: "codex", model: DEFAULT_MODEL } },
+  });
 });
 
 it("words left unsent with no workspace are in the list, and open again", async () => {

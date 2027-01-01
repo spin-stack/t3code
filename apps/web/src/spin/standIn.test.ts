@@ -6,7 +6,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { readSpinboxProjects, spinboxProjectsAtom, STAND_IN, withStandIn } from "./standIn";
-import { STAND_IN_MODEL, withStandInProviders } from "./standInEnvironment";
+import { withStandInProviders } from "./standInEnvironment";
 
 // The projects are another origin's word: a whole entry is taken, one that is not is dropped.
 describe("the projects Spinbox tells", () => {
@@ -14,11 +14,13 @@ describe("the projects Spinbox tells", () => {
     expect(
       readSpinboxProjects([
         { id: "p1", name: "qboot" },
-        { id: "p2", name: "web", extra: true },
+        { id: "p2", name: "web", extra: true, agent: 3 },
+        { id: "p3", name: "api", agent: "codex" },
       ]),
     ).toEqual([
       { id: "p1", name: "qboot" },
       { id: "p2", name: "web" },
+      { id: "p3", name: "api", agent: "codex" },
     ]);
   });
 
@@ -77,12 +79,24 @@ describe("what is read of the stand-in by its id", () => {
   });
 
   // The model the composer shows is the one sent, so it is one the workspace's server has too.
-  it("is Claude Code first, on the model T3 itself picks for it", () => {
-    const [first, second] = withStandInProviders(new Map()).get(STAND_IN) ?? [];
-    expect([first?.driver, second?.driver]).toEqual(["claudeAgent", "codex"]);
-    const claude = DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")];
-    expect(STAND_IN_MODEL).toEqual({ instanceId: "claudeAgent", model: claude });
-    expect(first?.models.filter((m) => m.isDefault).map((m) => m.slug)).toEqual([claude]);
-    expect(second?.models.some((m) => m.isDefault)).toBe(true);
+  it.each([
+    ["Claude Code, where the page names no agent", undefined, "claudeAgent"],
+    ["the agent the page names", "codex", "codex"],
+    ["Claude Code, for one this client does not have", "another", "claudeAgent"],
+  ])("starts a chat on %s, on the model T3 itself picks for it", (_, agent, starts) => {
+    const tell = page([{ id: "p1", name: "payments" }]);
+    const registry = AtomRegistry.make();
+    const snapshot = withStandIn(() => Atom.make(null))(STAND_IN);
+    onTestFinished(registry.mount(snapshot));
+    tell([{ id: "p1", name: "payments", agent }]);
+    const model = DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make(starts)];
+    expect(registry.get(snapshot)?.projects[0]?.defaultModelSelection).toEqual({
+      instanceId: starts,
+      model,
+    });
+    const provider = withStandInProviders(new Map())
+      .get(STAND_IN)
+      ?.find((p) => p.driver === starts);
+    expect(provider?.models.filter((m) => m.isDefault).map((m) => m.slug)).toEqual([model]);
   });
 });
