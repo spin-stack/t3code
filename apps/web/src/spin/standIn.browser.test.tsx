@@ -23,6 +23,7 @@ import { AppRoot } from "~/AppRoot";
 // Its first transform takes seconds; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -132,6 +133,13 @@ const shot = async (name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  ),
+  (char) => char.charCodeAt(0),
+);
+
 /** A workspace as the page tells it. */
 const workspace = (told: {
   readonly workspaceId: string;
@@ -156,6 +164,17 @@ const ledger = workspace({
   dir: "/workspace/render",
 });
 
+/** The workspace a send makes, as the page tells it. */
+const madeFor = (projectId: string, workspaceId = made.workspaceId) =>
+  workspace({
+    workspaceId,
+    environmentId: "",
+    label: "made",
+    projectId,
+    httpBaseUrl: made.origin,
+    dir: made.dir,
+  });
+
 /** The environments this client has saved, by T3's id of each. */
 const saved = () => [
   ...(Option.getOrUndefined(
@@ -166,7 +185,7 @@ const saved = () => [
 /**
  * Opens Agents for a person with these projects, and with no workspace, or with ledger: told alone, or
  * open here with a chat on screen. A send is answered as the page does: the workspace told, then named,
- * then paired. Spinbox picks ledger where it is only told, and makes one else.
+ * then paired. Spinbox picks ledger where it is only told, and makes one else, which ensure may name.
  */
 async function openAgents({
   projects,
@@ -174,10 +193,12 @@ async function openAgents({
   has = "none",
 }: {
   readonly projects: ReadonlyArray<SpinboxProject>;
-  readonly ensure?: () => Promise<void>;
+  readonly ensure?: (projectId: string) => Promise<ReturnType<typeof workspace> | void>;
   readonly has?: "none" | "ledger told" | "ledger open";
 }) {
   const stack = new AsyncDisposableStack();
+  const drafts = useComposerDraftStore.getState();
+  stack.defer(() => void useComposerDraftStore.setState(drafts, true));
   const launched: Array<{
     readonly environmentId: EnvironmentId;
     readonly input: OrchestrationV2ThreadLaunchInput;
@@ -256,20 +277,11 @@ async function openAgents({
   window.dispatchEvent(new Event("spinbox:projects"));
   tell(...had);
   const ensured = vi.fn(async (projectId: string) => {
-    await ensure();
+    const named = await ensure(projectId);
     if (has === "ledger told") return { workspaceId: ledger.workspaceId, dir: ledger.dir };
-    tell(
-      ...had,
-      workspace({
-        workspaceId: made.workspaceId,
-        environmentId: "",
-        label: "made",
-        projectId,
-        httpBaseUrl: made.origin,
-        dir: made.dir,
-      }),
-    );
-    return { workspaceId: made.workspaceId, dir: made.dir };
+    const { workspaceId, dir } = named ?? madeFor(projectId);
+    tell(...had, named ?? madeFor(projectId));
+    return { workspaceId, dir };
   });
   stack.use(stubGlobal("spinboxEnsure", ensured));
   const picked = has === "ledger told" ? { workspaceId: ledger.workspaceId } : {};
@@ -298,6 +310,7 @@ async function openAgents({
     router,
     launched,
     ensured,
+    tell,
     thread,
     write: async (text: string) => {
       await composer().click();
@@ -446,7 +459,7 @@ it("a message whose workspace failed is back in the composer, and sent again goe
   expect(app.ensured).toHaveBeenCalledTimes(2);
 });
 
-it("a workspace refused, then a passkey refused, are said, and the words stay until they are sent", async () => {
+it("a workspace refused, then a pairing refused, are said, and the words stay until they are sent", async () => {
   const ensure = vi
     .fn<() => Promise<void>>()
     .mockRejectedValueOnce(new Error("Your team has no room for another workspace."))
@@ -466,9 +479,9 @@ it("a workspace refused, then a passkey refused, are said, and the words stay un
   await shot("no-workspace-refused");
   expect(pair).not.toHaveBeenCalled();
 
-  pair.mockRejectedValueOnce(new Error("Your passkey has not let this browser in."));
+  pair.mockRejectedValueOnce(new Error("T3 Code did not start in made."));
   await send();
-  await expect.element(page.getByText("Your passkey has not let this browser in.")).toBeVisible();
+  await expect.element(page.getByText("T3 Code did not start in made.")).toBeVisible();
   await expect.element(composer()).toHaveTextContent("Say what this repository is about");
   expect(app.launched).toEqual([]);
   expect(saved()).toEqual([]);
@@ -476,12 +489,165 @@ it("a workspace refused, then a passkey refused, are said, and the words stay un
   await send();
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]?.environmentId).toBe(made.environmentId);
-  // The workspace made before the passkey was refused is the one opened: no second one is asked for.
+  // The workspace made before its pairing was refused is the one opened: no second one is asked for.
   expect(app.ensured).toHaveBeenCalledTimes(2);
   expect(pair.mock.calls).toEqual([
     [made.workspaceId, true],
     [made.workspaceId, true],
   ]);
+});
+
+/** Takes the words on screen from Web to another of the person's projects. */
+async function choose(project: RegExp) {
+  const web = { name: "Web" };
+  await page.getByRole("button", web).or(page.getByRole("combobox", web)).first().click();
+  await page.getByRole("option", { name: project }).click();
+  await composer().click();
+}
+
+it("a message goes to a workspace of the project it is sent in, not to one made for it in another", async () => {
+  await using app = await openAgents({
+    projects: [
+      { id: "p-tenth", name: "Web" },
+      { id: "p-eleventh", name: "API" },
+    ],
+    ensure: async (projectId) =>
+      projectId === "p-tenth" ? madeFor(projectId, "w-of-web") : undefined,
+  });
+  await app.write("Say what this repository is about");
+  pair.mockRejectedValueOnce(new Error("T3 Code did not start in made."));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("T3 Code did not start in made.")).toBeVisible();
+
+  await choose(/^API/);
+  await expect.element(page.getByRole("button", { name: "API" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-tenth"], ["p-eleventh"]]);
+  expect(pair.mock.calls.map(([workspaceId]) => workspaceId)).toEqual([
+    "w-of-web",
+    made.workspaceId,
+  ]);
+});
+
+it("a message does not go to another project's workspace from one that has its own either", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [
+      { id: "p-payments", name: "payments" },
+      { id: "p-sixteenth", name: "Web" },
+    ],
+    ensure: async (projectId) =>
+      projectId === "p-sixteenth" ? madeFor(projectId, "w-of-web") : undefined,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  openCommandPalette({ open: "new-thread-in" });
+  await page.getByRole("option", { name: /^Web/ }).click();
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  await app.write("Say what this repository is about");
+  pair.mockRejectedValueOnce(new Error("T3 Code did not start in made."));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("T3 Code did not start in made.")).toBeVisible();
+
+  await choose(/^payments/);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-sixteenth"], ["p-payments"]]);
+  expect(app.launched[0]?.environmentId).toBe(made.environmentId);
+});
+
+it("a message whose workspace was deleted after it did not open goes to a new one at once", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-twelfth", name: "Web" }] });
+  await app.write("Say what this repository is about");
+  pair.mockRejectedValueOnce(new Error("T3 Code did not start in made."));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("T3 Code did not start in made.")).toBeVisible();
+
+  app.tell();
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured).toHaveBeenCalledTimes(2);
+});
+
+it("Enter with nothing written asks for no workspace", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-thirteenth", name: "Web" }] });
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await app.write("  ");
+  await userEvent.keyboard("{Enter}");
+  expect(app.ensured).not.toHaveBeenCalled();
+
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured).toHaveBeenCalledTimes(1);
+});
+
+it("Enter with an image alone, also one still being prepared, asks for a workspace", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-nineteenth", name: "Web" }] });
+  await composer().click();
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  const paste = { clipboardData, bubbles: true, cancelable: true };
+  composer().element().dispatchEvent(new ClipboardEvent("paste", paste));
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.ensured.mock.calls).toEqual([["p-nineteenth"]]);
+});
+
+it("a person who looks at another chat and comes back finds their message waiting, and it is sent once", async () => {
+  const makes = Promise.withResolvers<void>();
+  await using app = await openAgents({
+    projects: [{ id: "p-fourteenth", name: "Web" }],
+    ensure: () => makes.promise,
+  });
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
+
+  await app.router.navigate({ to: "/" });
+  await expect.element(page.getByText(/^Starting your workspace/)).not.toBeInTheDocument();
+  await page.getByTestId("sidebar-draft-row").click();
+  await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
+  expect(messages()).toEqual([expect.stringContaining(words)]);
+  await expect.element(composer()).not.toHaveTextContent(words);
+  // No button or key does nothing: the composer takes neither until the message is gone from it.
+  expect(composer().element().closest("[inert]")).not.toBeNull();
+  await shot("no-workspace-came-back");
+
+  makes.resolve();
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input.initialMessage?.text).toBe(words);
+  await expect.element(page.getByText(/^Starting the agent/)).not.toBeInTheDocument();
+  expect(app.launched).toHaveLength(1);
+  expect(app.ensured).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
+});
+
+it("a message whose person is elsewhere as its workspace is ready is kept, and said once", async () => {
+  const makes = Promise.withResolvers<void>();
+  await using app = await openAgents({
+    projects: [{ id: "p-fifteenth", name: "Web" }],
+    ensure: () => makes.promise,
+  });
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
+  await app.router.navigate({ to: "/" });
+  makes.resolve();
+  await expect.element(page.getByText("The thread's workspace is ready")).toBeVisible();
+  await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Open draft" }).click();
+  await expect.element(composer()).toHaveTextContent(words);
+  expect(app.launched).toEqual([]);
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.environmentId).toBe(made.environmentId);
+  expect(app.ensured).toHaveBeenCalledTimes(1);
 });
 
 it("a person whose workspace was never opened here writes at once too, and it is the one named", async () => {
@@ -532,6 +698,22 @@ it("words left unsent with no workspace are in the list, and open again", async 
   await page.getByTestId("sidebar-draft-row").click();
   await expect.element(composer()).toHaveTextContent("Say what this repository is about");
   await expect.element(place()).toHaveTextContent("New workspace");
+});
+
+it("words left in a project the person is no longer in are shown, and cannot be sent", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-seventeenth", name: "Web" }] });
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await app.router.navigate({ to: "/" });
+  await expect.element(composer()).not.toHaveTextContent(words);
+
+  window.spinboxProjects = [{ id: "p-eighteenth", name: "API" }];
+  window.dispatchEvent(new Event("spinbox:projects"));
+  await page.getByTestId("sidebar-draft-row").click();
+  await expect.element(composer()).toHaveTextContent(words);
+  await expect.element(composer()).toHaveAttribute("contenteditable", "false");
+  const send = page.getByRole("button", { name: "Environment disconnected" });
+  await expect.element(send).toBeDisabled();
 });
 
 it("another of the person's projects is chosen for the words written, and no workspace is named", async () => {
