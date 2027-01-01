@@ -298,6 +298,8 @@ import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/u
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useSpinboxDraftWorkspace } from "../spin/draftWorkspace";
+import { isStandIn } from "../spin/standIn";
+import { STAND_IN_ENVIRONMENT, withStandInProviders } from "../spin/standInEnvironment";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
@@ -646,7 +648,8 @@ export default function ChatView(props: ChatViewProps) {
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
   );
-  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperateThread =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) || isStandIn(environmentId);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -685,10 +688,13 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const providersByEnvironment = withStandInProviders(useEnvironmentProvidersIgnoringCheckedAt());
   const primaryEnvironment = usePrimaryEnvironment();
   const environmentById = new Map(
-    environments.map((environment) => [environment.environmentId, environment]),
+    [...environments, STAND_IN_ENVIRONMENT].map((environment) => [
+      environment.environmentId,
+      environment,
+    ]),
   );
   const baseComposerDraftTarget: ScopedThreadRef | DraftId =
     routeKind === "server" ? routeThreadRef : props.draftId;

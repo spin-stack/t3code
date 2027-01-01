@@ -1,0 +1,454 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
+import { createMemoryHistory } from "@tanstack/react-router";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import "~/brand.css";
+import { AppRoot } from "~/AppRoot";
+// Its first transform takes seconds; importing it here keeps that out of the test's timeout.
+import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { environmentCatalog } from "~/connection/catalog";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { STAND_IN } from "~/spin/standIn";
+import {
+  answerRpc,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  type FakeDriver,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../test/fakeEnvironment";
+import { render, stubGlobal } from "../../test/render";
+
+// Whether Spinbox frames the client is read as it loads (noPrimary.ts), so before any import.
+const pair = vi.hoisted(() => {
+  const asked = vi.fn<(workspaceId: string) => Promise<string>>();
+  window.spinboxPair = asked;
+  return asked;
+});
+
+// Two servers: the fake one (test/fakeEnvironment), of the workspace the person may have already, and
+// that of the workspace a send makes, which has an id, an address, a project and models of its own.
+const made = vi.hoisted(() => ({
+  workspaceId: "w-made",
+  environmentId: "environment-made",
+  projectId: "project-made",
+  origin: "https://w-made.spinbox.invalid",
+  dir: "/workspace/made",
+}));
+
+// The socket is the only fake layer; see test/appScenarios.renders.tsx.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Effect, Layer, Stream] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Effect"),
+    import("effect/Layer"),
+    import("effect/Stream"),
+  ]);
+  const connect: FakeDriver["connect"] = (entry) =>
+    Effect.map(fakeDriver.connect(entry), (lease) => {
+      if (entry.target.environmentId !== made.environmentId) return lease;
+      const project = {
+        id: made.projectId,
+        title: "made",
+        workspaceRoot: made.dir,
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-03-17T19:12:28.000Z",
+        updatedAt: "2026-03-17T19:12:28.000Z",
+      };
+      const snapshot = {
+        schemaVersion: 1,
+        snapshotSequence: 1,
+        projects: [project],
+        threads: [],
+        archivedThreads: [],
+      };
+      const shell = () =>
+        Stream.concat(
+          Stream.fromIterable([{ kind: "snapshot", snapshot }, { kind: "synchronized" }]),
+          Stream.never,
+        );
+      type Config = Effect.Success<typeof lease.session.initialConfig>;
+      const own = (config: Config) =>
+        ({
+          ...config,
+          environment: { ...config.environment, environmentId: made.environmentId, label: "made" },
+        }) as unknown as Config;
+      return {
+        ...lease,
+        prepared: {
+          ...lease.prepared,
+          httpBaseUrl: made.origin,
+          socketUrl: made.origin.replace(/^http/, "ws"),
+        },
+        session: {
+          ...lease.session,
+          client: new Proxy(lease.session.client, {
+            get: (client, method, receiver) =>
+              method === ORCHESTRATION_V2_WS_METHODS.subscribeShell
+                ? shell
+                : Reflect.get(client, method, receiver),
+          }),
+          initialConfig: Effect.map(lease.session.initialConfig, own),
+          subscribeServerConfig: () =>
+            lease.session
+              .subscribeServerConfig()
+              .pipe(
+                Stream.map((event) =>
+                  event.type === "snapshot" ? { ...event, config: own(event.config) } : event,
+                ),
+              ),
+        },
+      };
+    });
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, { ...fakeDriver, connect }) };
+});
+
+const SHOTS = import.meta.env.VITE_SPIN_SHOTS as string | undefined;
+const shot = async (name: string) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+/** A workspace as the page tells it. */
+const workspace = (told: {
+  readonly workspaceId: string;
+  readonly environmentId: string;
+  readonly label: string;
+  readonly project?: string;
+  readonly projectId: string;
+  readonly httpBaseUrl: string;
+  readonly dir: string;
+}) => ({
+  state: "ready",
+  wsBaseUrl: told.httpBaseUrl.replace(/^http/, "ws"),
+  ...told,
+});
+const ledger = workspace({
+  workspaceId: "w-ledger",
+  environmentId: ENVIRONMENT_ID,
+  label: "ledger",
+  project: "payments",
+  projectId: "p-payments",
+  httpBaseUrl: window.location.origin,
+  dir: "/workspace/render",
+});
+
+/** The environments this client has saved, by T3's id of each. */
+const saved = () => [
+  ...(Option.getOrUndefined(
+    AsyncResult.value(appAtomRegistry.get(environmentCatalog.catalogAtom)),
+  )?.entries.keys() ?? []),
+];
+
+/**
+ * Opens Agents for a person with these projects, and with no workspace, or with ledger: told alone, or
+ * open here with a chat on screen. A send is answered as the page does: the workspace told, then named,
+ * then paired. Spinbox picks ledger where it is only told, and makes one else.
+ */
+async function openAgents({
+  projects,
+  ensure = async () => {},
+  has = "none",
+}: {
+  readonly projects: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly ensure?: () => Promise<void>;
+  readonly has?: "none" | "ledger told" | "ledger open";
+}) {
+  const stack = new AsyncDisposableStack();
+  const launched: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly input: OrchestrationV2ThreadLaunchInput;
+  }> = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput, environmentId) =>
+        Effect.sync(() => {
+          launched.push({ environmentId, input });
+          return { threadId: input.threadId, resumed: false };
+        }),
+    ),
+  );
+  // The project's t3.json, which a send waits for: there is none.
+  stack.use(
+    answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
+      Effect.succeed({
+        relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    ),
+  );
+  const thread = threadWithHistory("stand-in", 1);
+  const environment = installFakeEnvironment(has === "ledger open" ? [thread] : [], {
+    // In a server's order, whose first is what it picks for a thread that names none.
+    providers: [
+      CODEX_PROVIDER,
+      {
+        ...CLAUDE_PROVIDER,
+        models: [
+          { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
+          { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+        ].map((model) => ({ ...model, isCustom: false, capabilities: null })),
+      },
+    ],
+  });
+  stack.defer(() => environment[Symbol.dispose]());
+  const served = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname === "/oauth/token") {
+      return Response.json({
+        access_token: "session",
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: AuthStandardClientScopes.join(" "),
+      });
+    }
+    if (url.origin !== made.origin) return served(input, init);
+    const answer = await served(new URL(url.pathname, location.href));
+    if (url.pathname !== "/.well-known/t3/environment") return answer;
+    return Response.json({ ...(await answer.json()), environmentId: made.environmentId });
+  };
+  stack.defer(async () => {
+    for (const id of saved()) await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id);
+  });
+
+  const tell = (...told: unknown[]) => {
+    window.spinboxEnvironments = told;
+    window.dispatchEvent(new Event("spinbox:environments"));
+  };
+  const had = has === "none" ? [] : [ledger];
+  stack.use(stubGlobal("spinboxEnvironments", had));
+  stack.use(stubGlobal("spinboxProjects", projects));
+  window.dispatchEvent(new Event("spinbox:projects"));
+  tell(...had);
+  const ensured = vi.fn(async (projectId: string) => {
+    await ensure();
+    if (has === "ledger told") return { workspaceId: ledger.workspaceId, dir: ledger.dir };
+    tell(
+      ...had,
+      workspace({
+        workspaceId: made.workspaceId,
+        environmentId: "",
+        label: "made",
+        projectId,
+        httpBaseUrl: made.origin,
+        dir: made.dir,
+      }),
+    );
+    return { workspaceId: made.workspaceId, dir: made.dir };
+  });
+  stack.use(stubGlobal("spinboxEnsure", ensured));
+  const picked = has === "ledger told" ? { workspaceId: ledger.workspaceId } : {};
+  stack.use(stubGlobal("spinboxEnsurePreview", async () => picked));
+  pair.mockReset();
+  pair.mockImplementation(async (workspaceId) => {
+    const at = workspaceId === made.workspaceId ? made.origin : window.location.origin;
+    return `${at}/pair#token=code`;
+  });
+
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1280, 800);
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [has === "ledger open" ? `/${ENVIRONMENT_ID}/${thread.id}` : "/"],
+    }),
+  );
+  await router.load();
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 1280px;";
+  stack.use(await render(<AppRoot router={router} />, { container, router: false }));
+  return {
+    router,
+    launched,
+    ensured,
+    thread,
+    write: async (text: string) => {
+      await composer().click();
+      await userEvent.keyboard(text);
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+const composer = () => page.getByTestId("composer-editor");
+const place = () => page.getByRole("combobox", { name: "Run on" });
+
+it("a person with a project and no workspace writes at once, and sending makes the workspace it runs in", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-first", name: "Web" }] });
+
+  await expect.element(composer()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  await shot("no-workspace");
+  await expect.element(page.getByText(/^(Claude )?Opus 5\.6$/)).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+  await expect.element(page.getByText("No chat open")).not.toBeInTheDocument();
+  await expect.element(page.getByText(STAND_IN)).not.toBeInTheDocument();
+  // Nothing is asked of the page, nor saved, before they send.
+  expect(app.ensured).not.toHaveBeenCalled();
+  expect(pair).not.toHaveBeenCalled();
+  expect(saved()).toEqual([]);
+
+  await app.write("Say what this repository is about");
+  await shot("no-workspace-written");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-first"]]);
+  expect(pair.mock.calls).toEqual([[made.workspaceId]]);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: made.environmentId,
+    input: {
+      projectId: made.projectId,
+      initialMessage: { text: "Say what this repository is about" },
+      modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      workspaceStrategy: { type: "root" },
+    },
+  });
+  expect(saved()).toEqual([made.environmentId]);
+});
+
+it("a chat begun beside an open workspace runs in the one made for its project, not in the open one", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [
+      { id: "p-payments", name: "payments" },
+      { id: "p-second", name: "Web" },
+    ],
+  });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  pair.mockClear();
+
+  openCommandPalette({ open: "new-thread-in" });
+  await page.getByRole("option", { name: /^Web/ }).click();
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  await expect.element(place()).toHaveTextContent("New workspace");
+  await app.write("Say what this repository is about");
+  await shot("no-workspace-beside-another");
+  expect(saved()).toEqual([ENVIRONMENT_ID]);
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-second"]]);
+  expect(pair.mock.calls).toEqual([[made.workspaceId]]);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: made.environmentId,
+    input: { projectId: made.projectId },
+  });
+  expect(saved()).toEqual([ENVIRONMENT_ID, made.environmentId]);
+});
+
+it("a workspace refused, then a passkey refused, are said, and the words stay until they are sent", async () => {
+  const ensure = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("Your team has no room for another workspace."))
+    .mockResolvedValue();
+  await using app = await openAgents({ projects: [{ id: "p-third", name: "Web" }], ensure });
+  const send = async () => {
+    await composer().click();
+    await userEvent.keyboard("{Enter}");
+  };
+
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("Your team has no room for another workspace."))
+    .toBeVisible();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+  await shot("no-workspace-refused");
+  expect(pair).not.toHaveBeenCalled();
+
+  pair.mockRejectedValueOnce(new Error("Your passkey has not let this browser in."));
+  await send();
+  await expect.element(page.getByText("Your passkey has not let this browser in.")).toBeVisible();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+  expect(app.launched).toEqual([]);
+  expect(saved()).toEqual([]);
+
+  await send();
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.environmentId).toBe(made.environmentId);
+  // The workspace made before the passkey was refused is the one opened: no second one is asked for.
+  expect(app.ensured).toHaveBeenCalledTimes(2);
+  expect(pair.mock.calls).toEqual([[made.workspaceId], [made.workspaceId]]);
+});
+
+it("a person whose workspace was never opened here writes at once too, and it is the one named", async () => {
+  await using app = await openAgents({
+    has: "ledger told",
+    projects: [{ id: "p-payments", name: "payments" }],
+  });
+
+  await expect.element(place()).toHaveTextContent("ledger");
+  expect(pair).not.toHaveBeenCalled();
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.environmentId).toBe(ENVIRONMENT_ID);
+  expect(pair.mock.calls).toEqual([[ledger.workspaceId]]);
+});
+
+it("words left unsent with no workspace are in the list, and open again", async () => {
+  await using app = await openAgents({ projects: [{ id: "p-sixth", name: "Web" }] });
+  await app.write("Say what this repository is about");
+
+  await app.router.navigate({ to: "/" });
+  await expect.element(composer()).not.toHaveTextContent("Say what this repository is about");
+  await shot("no-workspace-left-unsent");
+  await page.getByTestId("sidebar-draft-row").click();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+  await expect.element(place()).toHaveTextContent("New workspace");
+});
+
+it("another of the person's projects is chosen for the words written, and no workspace is named", async () => {
+  await using app = await openAgents({
+    projects: [
+      { id: "p-fourth", name: "Web" },
+      { id: "p-fifth", name: "API" },
+    ],
+  });
+  await app.write("Say what this repository is about");
+
+  await page.getByRole("button", { name: "Web" }).click();
+  await page.getByRole("option", { name: /^API/ }).click();
+  await expect.element(page.getByRole("button", { name: "API" })).toBeVisible();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+
+  await place().click();
+  await expect.element(page.getByRole("option")).toHaveTextContent("New workspace");
+  await userEvent.keyboard("{Escape}");
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-fifth"]]);
+});
