@@ -135,6 +135,7 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 
 const isElementContextDetails = Schema.is(ElementContextDetails);
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
+import { framed } from "./spin/hidden";
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
@@ -5034,6 +5035,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
 export function subscribeMovedComposerDrafts(
   input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
 ): () => void {
+  // Spinbox: what is written in one workspace stays there, wherever its server says the chat went.
+  if (framed()) return () => {};
   const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
     Object.entries(drafts).flatMap(([key, draft]) =>
       composerDraftHasUserContent(draft) ? [key] : [],
