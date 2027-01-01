@@ -4,7 +4,10 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { AuthStandardClientScopes, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -18,13 +21,14 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { vi } from "vite-plus/test";
 
 import { setClientTelemetryTier } from "../cloud/publicConfig";
+import { subscribeMovedComposerDrafts, useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { analyticsDevice } from "../connection/platform";
 import { resolveShortcutCommand } from "../keybindings";
@@ -271,6 +275,41 @@ describe("a chat that waits for the person", () => {
       parentWorks: true,
       listed: ["a/parent"],
     });
+  });
+});
+
+describe("what is written in a chat that its server says went to another workspace", () => {
+  const here = { environmentId: A, threadId: ThreadId.make("here") };
+  const there = { environmentId: B, threadId: ThreadId.make("there") };
+
+  /** Where the words are once A's server says so. */
+  const writtenIn = (page: { readonly framed: boolean }) => {
+    open(page, []);
+    const shellAtom = Atom.make<Pick<EnvironmentThreadShell, "handoff"> | null>(null);
+    const stop = subscribeMovedComposerDrafts({
+      registry,
+      threadRefsAtom: Atom.make([here]),
+      threadShellAtom: () => shellAtom,
+      catalogValueAtom: Atom.make(catalog),
+    });
+    const { setPrompt, getComposerDraft } = useComposerDraftStore.getState();
+    setPrompt(here, "unsent");
+    registry.set(shellAtom, {
+      handoff: { state: "departed", handoffId: "move", label: "b", ...there },
+    });
+    const written = [here, there].map((thread) => getComposerDraft(thread)?.prompt ?? "");
+    stop();
+    setPrompt(here, "");
+    setPrompt(there, "");
+    return written;
+  };
+
+  it("framed, stays in its own", () => {
+    expect(writtenIn({ framed: true })).toEqual(["unsent", ""]);
+  });
+
+  it("outside Spinbox, goes along", () => {
+    expect(writtenIn({ framed: false })).toEqual(["", "unsent"]);
   });
 });
 
