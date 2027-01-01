@@ -8,6 +8,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  type RepositoryIdentity,
+  repositoryGroupingDisplayNameOf,
+  repositoryGroupingKeyOf,
+} from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
@@ -29,6 +34,8 @@ export interface SpinboxNames {
   readonly title: string;
   /** Where the agent works: the workspace root of the T3 project made for it. */
   readonly dir: string;
+  /** The Spinbox project it is a workspace of, by id, if any. */
+  readonly projectId?: string;
 }
 
 const text = (v: unknown): v is string => typeof v === "string" && v !== "";
@@ -47,6 +54,7 @@ export function readSpinboxNames(told: unknown): SpinboxNames[] {
         label: r.label,
         title,
         dir: r.dir,
+        ...(text(r.projectId) ? { projectId: r.projectId } : {}),
       },
     ];
   });
@@ -61,7 +69,8 @@ const sameNames = (a: ReadonlyArray<SpinboxNames>, b: ReadonlyArray<SpinboxNames
       n.httpBaseUrl === m.httpBaseUrl &&
       n.label === m.label &&
       n.title === m.title &&
-      n.dir === m.dir
+      n.dir === m.dir &&
+      n.projectId === m.projectId
     );
   });
 
@@ -167,18 +176,58 @@ export function withSpinboxWorkspaces(
   }).pipe(Atom.withLabel("spinbox-workspaces-environment-catalog"));
 }
 
-/** snapshotAtom with the project of each workspace's dir titled as Spinbox names it. */
+const own = new WeakMap<RepositoryIdentity, RepositoryIdentity>();
+const reported = new WeakMap<RepositoryIdentity, RepositoryIdentity>();
+
+/** The repository as its server says it, for what names it outside this client: a link to it. */
+export const reportedRepository = (identity: RepositoryIdentity): RepositoryIdentity =>
+  reported.get(identity) ?? identity;
+
+/**
+ * identity with the origin T3 lists checkouts by, those of several servers as one project: here it is
+ * one of its Spinbox project, or of its workspace where that has none. Encoded, and with no colon, which
+ * the key of a directory has, so that nothing a server says names another's.
+ */
+function withinProject(
+  identity: RepositoryIdentity,
+  { projectId }: SpinboxNames,
+  environmentId: EnvironmentId,
+): RepositoryIdentity {
+  const key = repositoryGroupingKeyOf(identity);
+  const scope = projectId === undefined ? [null, environmentId] : [projectId];
+  const canonicalKey = encodeURIComponent(JSON.stringify([...scope, key]));
+  const kept = own.get(identity);
+  if (kept?.origin?.canonicalKey === canonicalKey) return kept;
+  const displayName = repositoryGroupingDisplayNameOf(identity) ?? identity.name ?? key;
+  const next = { ...identity, origin: { ...identity.origin, canonicalKey, displayName } };
+  own.set(identity, next);
+  reported.set(next, identity);
+  return next;
+}
+
+/**
+ * snapshotAtom with the project of each workspace's dir titled as Spinbox names it, and each one
+ * listed with those of its Spinbox project alone.
+ */
 export function withSpinboxTitles(
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   catalogAtom: Atom.Atom<EnvironmentCatalogState>,
   namesAtom: Atom.Atom<ReadonlyArray<SpinboxNames> | undefined> = spinboxNamesAtom,
 ) {
-  const titled = new WeakMap<OrchestrationProjectShell, OrchestrationProjectShell>();
-  const title = (project: OrchestrationProjectShell, name: string) => {
-    const kept = titled.get(project);
-    if (kept?.title === name) return kept;
-    const next = { ...project, title: name };
-    titled.set(project, next);
+  const made = new WeakMap<OrchestrationProjectShell, OrchestrationProjectShell>();
+  const named = (
+    project: OrchestrationProjectShell,
+    names: SpinboxNames,
+    environmentId: EnvironmentId,
+  ) => {
+    const title = project.workspaceRoot === names.dir ? names.title : project.title;
+    const said = project.repositoryIdentity;
+    const repositoryIdentity = said && withinProject(said, names, environmentId);
+    if (title === project.title && repositoryIdentity === said) return project;
+    const kept = made.get(project);
+    if (kept?.title === title && kept.repositoryIdentity === repositoryIdentity) return kept;
+    const next = { ...project, title, repositoryIdentity };
+    made.set(project, next);
     return next;
   };
   return Atom.family((environmentId: EnvironmentId) => {
@@ -193,9 +242,7 @@ export function withSpinboxTitles(
       if (told === undefined) return snapshot;
       const names = namesOf(told, get(catalogAtom).entries.get(environmentId));
       if (names === undefined) return snapshot;
-      const projects = snapshot.projects.map((p) =>
-        p.workspaceRoot === names.dir && p.title !== names.title ? title(p, names.title) : p,
-      );
+      const projects = snapshot.projects.map((p) => named(p, names, environmentId));
       if (sameElements(projects, snapshot.projects)) return snapshot;
       if (kept !== undefined && sameElements(kept.to.projects, projects)) {
         if (kept.from === snapshot) return kept.to;
