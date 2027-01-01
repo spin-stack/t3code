@@ -128,6 +128,9 @@ describe("the key bindings of the tab", () => {
     expect(keys()).toEqual(["sidebar.toggle", "chat.new"]);
     setShown(LOADING);
     expect(keys()).toEqual([null, "chat.new"]);
+    // A new chat of a project with no workspace yet names an environment nobody paired.
+    setShown(EnvironmentId.make("no-workspace-yet"));
+    expect(keys()).toEqual([null, "chat.new"]);
     setShown(undefined);
     expect(keys()).toEqual([null, "chat.new"]);
   });
