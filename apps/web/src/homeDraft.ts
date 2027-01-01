@@ -20,6 +20,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readProjects, readThreadShell, readVisibleThreadShells } from "./state/entities";
 import { readEnvironment, readPrimaryEnvironmentId } from "./state/environments";
 import { environmentSummaries } from "./state/presentation";
+import { lastShownFirst } from "./spin/inFront";
 import { resolveThreadRouteTarget } from "./threadRoutes";
 
 /** The project whose draft the home page opens. */
@@ -32,11 +33,13 @@ export function pickHomeProject(input: {
     readonly connection: { readonly phase: string };
   } | null;
 }): EnvironmentProject | null {
-  const recentProjects = sortScopedProjectsForSidebar(
+  const newestProjects = sortScopedProjectsForSidebar(
     input.projects.filter((project) => project.archivedAt == null),
     input.threads,
     "updated_at",
   );
+  // Spinbox: the home page opens in the workspace the person last was in.
+  const recentProjects = lastShownFirst(newestProjects);
   const phase = input.primary?.connection.phase ?? "available";
   const starting = phase === "available" || phase === "connecting";
   // Keep the primary's cached projects usable while it connects. If every
