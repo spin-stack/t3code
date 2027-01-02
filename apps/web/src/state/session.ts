@@ -16,9 +16,12 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { withoutStandIn } from "../spin/standIn";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 
-export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
+export const environmentSession = withoutStandIn(
+  createEnvironmentSessionAtoms(connectionAtomRuntime),
+);
 export const environmentSessionStatesAtom = environmentAtomList(
   "web-environment-session-states",
   environmentSession.sessionStateAtom,

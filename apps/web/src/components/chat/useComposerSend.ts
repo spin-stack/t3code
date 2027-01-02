@@ -141,6 +141,8 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { type SpinboxDraftWorkspace, useSendInWorkspace } from "../../spin/draftWorkspace";
+import { framed } from "../../spin/hidden";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -291,8 +293,8 @@ interface ComposerSendInput {
   readonly openUsageLimits: UsageLimitsPanel["open"];
   readonly clearUsageLimitsFor: UsageLimitsPanel["clearFor"];
   readonly needsLoadBalancing: boolean;
-  /** The draft waits for the workspace refreshBeforeSend has Spinbox pick (spin/draftWorkspace). */
-  readonly waitsForWorkspace: boolean;
+  /** Has Spinbox make the draft's workspace, and then the draft sent there (spin/draftWorkspace). */
+  readonly askForWorkspace: SpinboxDraftWorkspace["make"];
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
   readonly refreshBeforeSend: DraftEnvironmentRouting["refreshBeforeSend"];
   readonly readPendingEnvironmentChange: DraftEnvironmentRouting["readPendingEnvironmentChange"];
@@ -394,7 +396,7 @@ export function useComposerSend(input: ComposerSendInput) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
-    waitsForWorkspace,
+    askForWorkspace,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -621,8 +623,8 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (waitsForWorkspace) {
-      // A send that did not pass refreshBeforeSend, such as one dictated in a draft since left.
+    if (askForWorkspace) {
+      // A send that did not ask for it, such as one dictated in a draft since left.
       toastManager.add({
         type: "warning",
         title: m(msg("Send again to start this thread in its workspace")),
@@ -1774,11 +1776,14 @@ export function useComposerSend(input: ComposerSendInput) {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
               scopeProjectRef(activeProject.environmentId, activeProject.id),
-              resolveBackgroundDraftWorkspaceOptions({
-                envMode: sendEnvMode,
-                branch: activeThreadBranch,
-                startFromOrigin,
-              }),
+              // Spinbox: one in no checkout its person chose has the page say the next one's too.
+              framed() && !draftThread?.workspaceExplicit
+                ? undefined
+                : resolveBackgroundDraftWorkspaceOptions({
+                    envMode: sendEnvMode,
+                    branch: activeThreadBranch,
+                    startFromOrigin,
+                  }),
             ),
           );
         } catch (error) {
@@ -2090,11 +2095,13 @@ export function useComposerSend(input: ComposerSendInput) {
     if (draftStatus === "edited") reportDraftChangedBeforeSend();
     return { result, draftReady: draftStatus === "ready", sameRoute };
   };
+  useSendInWorkspace(draftId, onSendLatest, askForWorkspace);
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
+    if (askForWorkspace && !sendInFlightRef.current) {
+      return askForWorkspace(args[1], args[2], args[3]);
+    }
     const refresh =
-      (args[3] && !waitsForWorkspace) ||
-      sendInFlightRef.current ||
-      readPendingEnvironmentChange() !== null
+      args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend(isGitRepo);
     if (refresh === null) return onSend(...args);

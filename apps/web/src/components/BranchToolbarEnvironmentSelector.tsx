@@ -29,6 +29,7 @@ import {
 } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { OpensList } from "~/spin/DraftProject";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
@@ -152,6 +153,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             <SelectValue />
           </span>
         </ComposerContextLabel>
+        <OpensList />
       </SharedTooltipTrigger>
       <SelectPopup
         alignItemWithTrigger={false}
@@ -194,7 +196,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 {showPinnedBreak ? <SelectSeparator /> : null}
                 <SelectItem
                   value={environmentValue(env.environmentId)}
-                  data-pin-item-id={env.environmentId}
+                  data-pin-item-id={env.pinned === undefined ? undefined : env.environmentId}
                   disabled={
                     onEnvironmentChange === undefined && env.environmentId !== environmentId
                   }
@@ -204,12 +206,14 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                     <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
                       {env.label}
                     </span>
-                    <ProjectPinButton
-                      name={env.label}
-                      pinned={env.pinned === true}
-                      shortcutLabel={pinShortcutLabel}
-                      onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                    />
+                    {env.pinned === undefined ? null : (
+                      <ProjectPinButton
+                        name={env.label}
+                        pinned={env.pinned}
+                        shortcutLabel={pinShortcutLabel}
+                        onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                      />
+                    )}
                   </span>
                 </SelectItem>
               </Fragment>

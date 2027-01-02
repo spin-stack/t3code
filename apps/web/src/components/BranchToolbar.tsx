@@ -98,6 +98,9 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { OpensList } from "~/spin/DraftProject";
+import type { OwnCheckout } from "~/spin/draftWorkspace";
+import { isStandIn } from "~/spin/standIn";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
@@ -154,6 +157,8 @@ interface BranchToolbarProps {
   showBranchControls?: boolean;
   draftId?: DraftId;
   onEnvModeChange: (mode: EnvMode) => void;
+  /** Spinbox: the page says the checkout as the draft is sent (spin/draftWorkspace). */
+  ownCheckout?: OwnCheckout | undefined;
   envMode: EnvMode;
   activeThreadBranchOverride?: string | null;
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
@@ -168,6 +173,8 @@ interface BranchToolbarProps {
   composerTarget?: ComposerThreadTarget | undefined;
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
   trailing?: ReactNode;
+  /** Shown before where the thread runs, such as the project of a new one. */
+  leading?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
 }
@@ -225,6 +232,7 @@ interface RunContextSelectorProps {
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
+  ownCheckout: OwnCheckout | undefined;
   previousWorktreeLabel: string | null;
   previousWorktreeBranch: string | null;
   onUsePreviousWorktree: () => void;
@@ -250,6 +258,7 @@ const RunContextSelector = memo(function RunContextSelector({
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
   onEnvModeChange,
+  ownCheckout,
   previousWorktreeLabel,
   previousWorktreeBranch,
   onUsePreviousWorktree,
@@ -408,6 +417,7 @@ const RunContextSelector = memo(function RunContextSelector({
         ].join(" ")}
       >
         {triggerContent}
+        {isPanel ? null : <OpensList />}
       </MenuTrigger>
       <MenuPopup
         align="start"
@@ -471,7 +481,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     <Fragment key={env.environmentId}>
                       {showPinnedBreak ? <MenuSeparator /> : null}
                       <MenuRadioItem
-                        data-pin-item-id={env.environmentId}
+                        data-pin-item-id={env.pinned === undefined ? undefined : env.environmentId}
                         disabled={
                           envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
@@ -483,12 +493,14 @@ const RunContextSelector = memo(function RunContextSelector({
                           <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
                             {env.label}
                           </span>
-                          <ProjectPinButton
-                            name={env.label}
-                            pinned={env.pinned === true}
-                            shortcutLabel={pinShortcutLabel}
-                            onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                          />
+                          {env.pinned === undefined ? null : (
+                            <ProjectPinButton
+                              name={env.label}
+                              pinned={env.pinned}
+                              shortcutLabel={pinShortcutLabel}
+                              onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                            />
+                          )}
                         </span>
                       </MenuRadioItem>
                     </Fragment>
@@ -532,8 +544,12 @@ const RunContextSelector = memo(function RunContextSelector({
               <T>Workspace</T>
             </MenuGroupLabel>
             <MenuRadioGroup
-              value={effectiveEnvMode}
+              value={ownCheckout?.chosen ? "own-checkout" : effectiveEnvMode}
               onValueChange={(value) => {
+                if (value === "own-checkout") {
+                  ownCheckout?.choose();
+                  return;
+                }
                 if (value === "previous-worktree") {
                   onUsePreviousWorktree();
                   return;
@@ -541,6 +557,18 @@ const RunContextSelector = memo(function RunContextSelector({
                 onEnvModeChange(value as EnvMode);
               }}
             >
+              {ownCheckout ? (
+                <MenuRadioItem
+                  disabled={envModeLocked || forceNewWorktree}
+                  value="own-checkout"
+                  closeOnClick
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FolderIcon className="size-3" />
+                    <T>Own checkout</T>
+                  </span>
+                </MenuRadioItem>
+              ) : null}
               <MenuRadioItem
                 disabled={envModeLocked || forceNewWorktree}
                 value="local"
@@ -751,6 +779,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   showBranchControls = showGitControls,
   draftId,
   onEnvModeChange,
+  ownCheckout,
   envMode,
   activeThreadBranchOverride,
   onActiveThreadBranchOverrideChange,
@@ -766,6 +795,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   availableEnvironments,
   onEnvironmentChange,
   trailing,
+  leading,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -824,9 +854,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments =
-    (availableEnvironments?.length ?? 0) > 1 ||
-    addTargets.length > 0 ||
-    onAutoEnvironment !== undefined;
+    (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0 || isStandIn(environmentId);
   const showEnvironmentPicker =
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
@@ -866,6 +894,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     effectiveEnvMode,
     activeWorktreePath,
     onEnvModeChange,
+    ownCheckout,
     previousWorktreeLabel,
     previousWorktreeBranch: previousWorktreeSeed?.branch ?? null,
     onUsePreviousWorktree,
@@ -925,6 +954,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
+      {leading}
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
@@ -968,6 +998,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               previousWorktreeLabel={previousWorktreeLabel}
               previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
               onUsePreviousWorktree={onUsePreviousWorktree}
+              ownCheckout={ownCheckout}
             />
           ) : null}
         </div>

@@ -298,6 +298,10 @@ import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/u
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useSpinboxDraftWorkspace } from "../spin/draftWorkspace";
+import { useToldRuntimeMode } from "../spin/projects";
+import { SentAheadWait } from "../spin/SentAheadWait";
+import { isStandIn } from "../spin/standIn";
+import { STAND_IN_ENVIRONMENT, withStandInProviders } from "../spin/standInEnvironment";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
@@ -646,7 +650,8 @@ export default function ChatView(props: ChatViewProps) {
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
   );
-  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperateThread =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) || isStandIn(environmentId);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -685,10 +690,13 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const providersByEnvironment = withStandInProviders(useEnvironmentProvidersIgnoringCheckedAt());
   const primaryEnvironment = usePrimaryEnvironment();
   const environmentById = new Map(
-    environments.map((environment) => [environment.environmentId, environment]),
+    [...environments, STAND_IN_ENVIRONMENT].map((environment) => [
+      environment.environmentId,
+      environment,
+    ]),
   );
   const baseComposerDraftTarget: ScopedThreadRef | DraftId =
     routeKind === "server" ? routeThreadRef : props.draftId;
@@ -1221,8 +1229,12 @@ export default function ChatView(props: ChatViewProps) {
   const [, setThreadErrorBannerDismissTick] = useState(0);
   const threadErrorIsServerRuntimeError =
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
-  const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
-    .settings.defaultRuntimeMode;
+  const toldRuntimeMode = useToldRuntimeMode(environmentId, activeThread?.projectId ?? null);
+  const defaultRuntimeMode =
+    toldRuntimeMode ??
+    resolveProjectSettings(settings, activeThread?.projectId ?? null).settings.defaultRuntimeMode;
+  const runtimeModeKnown =
+    isServerThread || composerRuntimeMode != null || toldRuntimeMode !== null;
   const runtimeMode =
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
@@ -1494,9 +1506,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
-    activeEnvironment !== null &&
-    activeEnvironment.connection.phase !== "connected" &&
-    !draftWorkspace.make;
+    activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -1515,10 +1525,11 @@ export default function ChatView(props: ChatViewProps) {
       activeProject,
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
-  const logicalProjectEnvironments = useLogicalProjectEnvironments(
+  const projectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
+  const logicalProjectEnvironments = draftWorkspace.environments ?? projectEnvironments;
   const hasMultipleEnvironments =
     logicalProjectEnvironments.length > 1 || draftWorkspace.choose !== undefined;
   const canAutoBalanceEnvironments =
@@ -1971,7 +1982,9 @@ export default function ChatView(props: ChatViewProps) {
     ...(serverProjection === null ? {} : { nodes: serverWorkNodes }),
     visibleTurnItems: serverTimelineRows,
   });
-  const draftTimelineEntries = optimisticUserMessages.map(
+  // Until T3 draws the message itself, which it does once its workspace answers.
+  const sentAhead = optimisticUserMessages.length === 0 ? draftWorkspace.sent : undefined;
+  const draftTimelineEntries = (sentAhead ? [sentAhead.message] : optimisticUserMessages).map(
     (message) =>
       ({
         id: message.id,
@@ -3719,7 +3732,7 @@ export default function ChatView(props: ChatViewProps) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
-    waitsForWorkspace: draftWorkspace.make !== undefined,
+    askForWorkspace: draftWorkspace.make,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -4382,7 +4395,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
-                  footer={timelineFooter}
+                  footer={sentAhead ? <SentAheadWait {...sentAhead} /> : timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
@@ -4510,8 +4523,8 @@ export default function ChatView(props: ChatViewProps) {
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
-                          inert={queuedRunEdit.isSaving}
-                          aria-busy={queuedRunEdit.isSaving}
+                          inert={queuedRunEdit.isSaving || sentAhead !== undefined}
+                          aria-busy={queuedRunEdit.isSaving || sentAhead !== undefined}
                         >
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
@@ -4569,6 +4582,7 @@ export default function ChatView(props: ChatViewProps) {
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }
+                                promptInThread={sentAhead !== undefined}
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
@@ -4592,7 +4606,7 @@ export default function ChatView(props: ChatViewProps) {
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
                                       (isEnvironmentChanging
-                                        ? (draftWorkspace.label ?? gt`Preparing machine`)
+                                        ? (draftWorkspace.waitsFor ?? gt`Preparing machine`)
                                         : isRevertingCheckpoint
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
@@ -4627,6 +4641,7 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={activeEnvironmentUnavailableState}
+                                asksForWorkspace={draftWorkspace.make !== undefined}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
@@ -4635,6 +4650,7 @@ export default function ChatView(props: ChatViewProps) {
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
+                                runtimeModeKnown={runtimeModeKnown}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}
@@ -4734,13 +4750,17 @@ export default function ChatView(props: ChatViewProps) {
                                   projectId={activeThread.projectId}
                                   worktreePath={activeThread.worktreePath}
                                   isServerThread={isServerThread}
-                                  showGitControls={workspaceModesOffered && !draftWorkspace.make}
+                                  showGitControls={
+                                    workspaceModesOffered &&
+                                    (!draftWorkspace.make || !!draftWorkspace.ownCheckout)
+                                  }
+                                  ownCheckout={draftWorkspace.ownCheckout}
                                   showBranchControls={isGitRepo && !draftWorkspace.make}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
-                                  envMode={envMode}
+                                  envMode={draftWorkspace.make ? "local" : envMode}
                                   {...(canOverrideServerThreadEnvMode
                                     ? {
                                         activeThreadBranchOverride: activeThreadBranch,
@@ -4759,16 +4779,25 @@ export default function ChatView(props: ChatViewProps) {
                                     : {})}
                                   autoEnvironmentLabel={autoEnvironmentLabel}
                                   onAutoEnvironment={
-                                    draftWorkspace.choose ||
-                                    (draftId &&
-                                      !machineLocked &&
-                                      canAutoBalanceEnvironments &&
-                                      loadBalancingSettings.loadBalancingEnabled)
+                                    draftId &&
+                                    !machineLocked &&
+                                    canAutoBalanceEnvironments &&
+                                    loadBalancingSettings.loadBalancingEnabled
                                       ? onAutoEnvironmentStable
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread
+                                  leading={
+                                    isDraftHeroState && draftWorkspace.environments ? (
+                                      <DraftHeroHeadline
+                                        inStrip
+                                        draftId={draftId}
+                                        activeProjectRef={activeProjectRef}
+                                        activeProjectTitle={activeProject?.title ?? null}
+                                      />
+                                    ) : null
+                                  }
+                                  {...(isServerThread || !runtimeModeKnown
                                     ? {}
                                     : {
                                         trailing: (
@@ -4860,7 +4889,7 @@ export default function ChatView(props: ChatViewProps) {
                       renderedRightPanelSurface.attachment === undefined
                     )
                   }
-                  // Until Spinbox picks the thread's workspace, this checkout may not be the thread's.
+                  // Until the thread has its workspace there is no checkout.
                   gitCwd={draftWorkspace.make ? null : gitCwd}
                   workspace={threadWorkspace}
                   isGitRepo={isGitRepo}
@@ -4870,11 +4899,10 @@ export default function ChatView(props: ChatViewProps) {
                   availableEnvironments={logicalProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
-                    draftWorkspace.choose ||
-                    (draftId &&
-                      !machineLocked &&
-                      canAutoBalanceEnvironments &&
-                      loadBalancingSettings.loadBalancingEnabled)
+                    draftId &&
+                    !machineLocked &&
+                    canAutoBalanceEnvironments &&
+                    loadBalancingSettings.loadBalancingEnabled
                       ? onAutoEnvironmentStable
                       : undefined
                   }

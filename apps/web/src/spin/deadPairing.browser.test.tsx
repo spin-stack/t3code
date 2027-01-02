@@ -13,6 +13,11 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -20,8 +25,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -51,6 +56,7 @@ const server = vi.hoisted(() => ({
   refusesAll: false,
   refused: 0,
   connected: 0,
+  connectedTo: [] as string[],
   asked: [] as string[],
   drop: [] as Array<() => void>,
 }));
@@ -63,6 +69,21 @@ const pair = vi.hoisted(() => {
   });
   window.spinboxPair = asked;
   return asked;
+});
+
+/** Whether each redraw makes the client's commands anew, as in a build without React's compiler. */
+const commands = vi.hoisted(() => ({ madeAnew: false, asked: 0 }));
+vi.mock(import("../state/use-atom-command"), async (original) => {
+  const { useAtomCommand } = await original();
+  // Of no name the compiler takes for a hook's, or it would keep the command the same here too.
+  const uncompiled =
+    (hook: typeof useAtomCommand) =>
+    (...asked: Parameters<typeof useAtomCommand>) => {
+      const run = hook(...asked);
+      commands.asked += 1;
+      return commands.madeAnew ? (...given: Parameters<typeof run>) => run(...given) : run;
+    };
+  return { useAtomCommand: uncompiled(useAtomCommand) as typeof useAtomCommand };
 });
 
 /** Another workspace's address, which the server says it is at too, as T3 has a server say. */
@@ -99,6 +120,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         return Effect.fail(refused);
       }
       server.connected += 1;
+      server.connectedTo.push(entry.target.environmentId);
       const dropped = new Promise<void>((resolve) => server.drop.push(resolve));
       const closed = Effect.andThen(
         Effect.promise(() => dropped),
@@ -178,6 +200,7 @@ async function openChat(workspaceId: string) {
     refusesAll: false,
     refused: 0,
     connected: 0,
+    connectedTo: [],
     asked: [],
     drop: [],
   });
@@ -388,6 +411,34 @@ it("a chat the person comes to has its workspace connected then, not when the cl
   expect(pair).not.toHaveBeenCalled();
 });
 
+it("a new chat's message to a workspace whose connection is lost has it connected, and goes", async () => {
+  await using app = await openChat("w16");
+  const launched: Array<string | undefined> = [];
+  using _launches = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: OrchestrationV2ThreadLaunchInput) =>
+      Effect.sync(() => {
+        launched.push(input.initialMessage?.text);
+        return { threadId: input.threadId, resumed: false };
+      }),
+  );
+  // The project's t3.json, which a send waits for: there is none.
+  using _file = answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
+    Effect.succeed({ relativePath, contents: "", byteLength: 0, truncated: false, exists: false }),
+  );
+  app.tell({ ...app.workspace, projectId: "p1" });
+  await createNewThreadHandler(app.router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("Go on here");
+  server.silent = true;
+  dropSockets();
+  // After its second failure the client waits four to eight seconds.
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  server.silent = false;
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => launched, { timeout: 3_000 }).toEqual(["Go on here"]);
+});
+
 it("a chat the client moves to by itself leaves its workspace's next try as it was", async () => {
   await using app = await openChat("w7");
   /** Which try in a row the client is at: one it is asked for now is the first again. */
@@ -482,6 +533,66 @@ it("only the workspace of the chat on screen is told that the client is in front
   focus.mockRestore();
   document.dispatchEvent(new Event("visibilitychange"));
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
+});
+
+it("the workspace on screen is connected again at once as the page is, and only that one", async () => {
+  await using app = await openChatBesideOther("w12");
+  const { other, router, second } = app;
+  const times = (environmentId: string) =>
+    server.connectedTo.filter((id) => id === environmentId).length;
+  const opened = (workspaceId: string) =>
+    window.dispatchEvent(new CustomEvent("spinbox:session", { detail: workspaceId }));
+  /** The page loses its sessions and opens the workspace's again, a few times. */
+  const comesBack = async (environmentId: string, workspaceId: string) => {
+    for (let lost = 0; lost < 3; lost += 1) {
+      const before = times(environmentId);
+      opened(workspaceId);
+      dropSockets();
+      // By itself the client waits two seconds or more from its second loss on.
+      await expect.poll(() => times(environmentId), { timeout: 1_500 }).toBe(before + 1);
+    }
+  };
+  await comesBack(ENVIRONMENT_ID, "w12");
+  expect(times(other)).toBeLessThan(3);
+  await router.navigate({ to: `/${other}/${second.id}` });
+  await comesBack(other, "w12-other");
+  // A new chat, which has no address of its workspace's.
+  await createNewThreadHandler(router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await comesBack(ENVIRONMENT_ID, "w12");
+
+  // The page is long without a session.
+  await router.navigate({ to: `/${other}/${second.id}` });
+  server.silent = true;
+  server.failed = 0;
+  dropSockets();
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBeGreaterThan(3);
+  server.silent = false;
+  const before = times(other);
+  opened("w12-other");
+  await expect.poll(() => times(other), { timeout: 1_000 }).toBe(before + 1);
+});
+
+it("the workspace on screen has no more tries at once for the page telling its list anew", async () => {
+  await using app = await openChat("w14");
+  const { workspace, tell } = app;
+  commands.madeAnew = true;
+  onTestFinished(() => void (commands.madeAnew = false));
+  const connection = () =>
+    Option.getOrThrow(
+      AsyncResult.value(appAtomRegistry.get(environmentCatalog.stateAtom(ENVIRONMENT_ID))),
+    );
+  const attempts: number[] = [];
+  for (const times of [2, 3, 4, 5]) {
+    const { asked } = commands;
+    tell({ ...workspace });
+    await expect.poll(() => commands.asked).toBeGreaterThan(asked);
+    window.dispatchEvent(new CustomEvent("spinbox:session", { detail: "w14" }));
+    dropSockets();
+    await expect.poll(() => [server.connected, connection().phase]).toEqual([times, "connected"]);
+    attempts.push(connection().attempt);
+  }
+  // A try at once has the client count its attempts anew: the fourth is its own.
+  expect(attempts).toEqual([1, 1, 1, 2]);
 });
 
 it("settings about a workspace have it told that the client is in front, over another's chat too", async () => {

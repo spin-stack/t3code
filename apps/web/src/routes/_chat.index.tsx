@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { framed } from "../spin/hidden";
+import { SpinboxHome } from "../spin/home";
+import { spinboxStartingAtom, useSpinboxProjects } from "../spin/projects";
+import { UNTOLD } from "../spin/standIn";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -35,7 +40,11 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const spinboxProjects = useSpinboxProjects();
 
+  // Spinbox: what T3 kept of a workspace is no reason to begin a chat there, before the page says where.
+  if (framed() && spinboxProjects === UNTOLD) return null;
+  if (spinboxProjects.length > 0) return <SpinboxHome />;
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
@@ -76,7 +85,9 @@ function IndexDraftLanding() {
     connectedEnvironmentIds: connected,
     primary,
   });
-  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
+  // Spinbox: the page asked for a chat on a project, which spin/projects begins.
+  const asked = useAtomValue(spinboxStartingAtom) !== undefined;
+  const mostRecentProject = asked || (waitingForPrimary && !timedOut) ? null : homeProject;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -114,7 +125,7 @@ function IndexDraftLanding() {
     ) : null;
   }
   // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  return bootstrapped && !asked ? <NoProjectsHero /> : null;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
