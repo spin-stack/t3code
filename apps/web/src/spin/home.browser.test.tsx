@@ -52,6 +52,7 @@ const workspace = (label: string, state: string) => ({
 async function openAgents(name: string, told: ReadonlyArray<ReturnType<typeof workspace>>) {
   await using stack = new AsyncDisposableStack();
   pair.mockClear();
+  stack.use(stubGlobal("spinboxProjects", []));
   stack.use(stubGlobal("spinboxEnvironments", told));
   window.dispatchEvent(new Event("spinbox:environments"));
   __setClientSettingsForTests({

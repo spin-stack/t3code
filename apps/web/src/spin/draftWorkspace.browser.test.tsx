@@ -26,8 +26,10 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { readNewThreadProject } from "~/lib/newThreadProject";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readProject } from "~/state/entities";
 import { environmentSession } from "~/state/session";
 import {
   answerRpc,
@@ -71,13 +73,14 @@ const workspace = (workspaceId: string, label: string, dir: string) => ({
 
 async function openNewThread(
   name: string,
-  ensure: () => Promise<unknown>,
-  previewed: unknown = { workspaceId: "w1", dir: "/workspace/render" },
-  base: () => Promise<unknown> = async () => ({ base: "", amiss: "" }),
+  ensure: () => Promise<unknown> = async () => ({ workspaceId: "w2" }),
 ) {
   const launched: OrchestrationV2ThreadLaunchInput[] = [];
-  const ensured = vi.fn((_projectId: string) => ensure());
-  const previews = vi.fn(async (_projectId: string) => previewed);
+  const ensured = vi.fn((_projectId: string, _fresh: true) => {
+    window.spinboxEnvironments = [running, workspace("w2", "refunds", "/workspace/fresh")];
+    window.dispatchEvent(new Event("spinbox:environments"));
+    return ensure();
+  });
   const stack = new AsyncDisposableStack();
   stack.use(
     answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input: OrchestrationV2ThreadLaunchInput) =>
@@ -99,19 +102,12 @@ async function openNewThread(
       }),
     ),
   );
-  // What a worktree's send asks: the project sets its worktrees up with no command of its own.
-  stack.use(answerRpc(WS_METHODS.workspaceLayoutCommands, () => Effect.succeed({ commands: [] })));
   stack.use(stubGlobal("spinboxPair", () => Promise.reject(new Error("no pairing"))));
   stack.use(stubGlobal("spinboxEnsure", ensured));
-  stack.use(stubGlobal("spinboxEnsurePreview", previews));
-  const bases = vi.fn((_workspaceId: string) => base());
-  stack.use(stubGlobal("spinboxThreadBase", bases));
-  stack.use(
-    stubGlobal("spinboxEnvironments", [
-      workspace("w1", "ledger", "/workspace/render"),
-      workspace("w2", "refunds", "/workspace/fresh"),
-    ]),
-  );
+  const running = workspace("w1", "ledger", "/workspace/render");
+  stack.use(stubGlobal("spinboxEnvironments", [running]));
+  stack.use(stubGlobal("spinboxProjects", [{ id: "p1", name: "payments" }]));
+  window.dispatchEvent(new Event("spinbox:projects"));
   const thread = threadWithHistory(name, 1);
   const environment = installFakeEnvironment([thread], {
     extraProjects: [{ id: NEW_PROJECT, title: "fresh" }],
@@ -131,7 +127,10 @@ async function openNewThread(
   stack.use(await render(<AppRoot router={router} />, { container, router: false }));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   // What every way to a new thread calls: the list's buttons, the shortcuts and the palette.
-  await createNewThreadHandler(router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  const inProject = readProject(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  if (!inProject) throw new Error("no project");
+  const { environmentId, id } = readNewThreadProject(inProject);
+  await createNewThreadHandler(router)(scopeProjectRef(environmentId, id));
   await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/draft\//));
   const send = async (text: string) => {
     await page.getByTestId("composer-editor").click();
@@ -141,8 +140,6 @@ async function openNewThread(
   return {
     launched,
     ensured,
-    previews,
-    bases,
     send,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
@@ -150,79 +147,41 @@ async function openNewThread(
 
 const place = () => page.getByRole("combobox", { name: "Run on" });
 
-it("a new thread names the running workspace Spinbox picks, and its message starts there", async () => {
-  await using app = await openNewThread("running-workspace", async () => ({
-    workspaceId: "w1",
-    dir: "/workspace/render",
-  }));
+it("a new thread says New workspace beside one that runs, and starts in the one made", async () => {
+  await using app = await openNewThread("new-workspace");
 
-  await expect.element(place()).toHaveTextContent("ledger");
-  expect(app.previews.mock.calls[0]).toEqual(["p1"]);
-  // Nor what would act on a checkout before Spinbox gave it: its branch and scripts.
+  await expect.element(place()).toHaveTextContent("New workspace");
+  // Nor what would act on a checkout before there is one: its branch and scripts.
   for (const other of ["Current checkout", "Select ref", "Add project script"]) {
     await expect.element(page.getByText(other)).not.toBeInTheDocument();
   }
-  await shot("new-thread-running");
-  await app.send("Make refunds idempotent");
-
-  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
-  // The server's rule picks it: the client asks for no workspace apart.
-  expect(app.ensured.mock.calls).toEqual([["p1"]]);
-  expect(app.launched[0]).toMatchObject({
-    projectId: PROJECT_ID,
-    initialMessage: { text: "Make refunds idempotent" },
-  });
-});
-
-it("a new thread says New workspace where Spinbox would make one, and starts in it", async () => {
-  await using app = await openNewThread("new-workspace", async () => ({ workspaceId: "w2" }), {});
-
-  await expect.element(place()).toHaveTextContent("New workspace");
   await shot("new-thread");
   await app.send("Make refunds idempotent");
 
   await vi.waitFor(() => expect(app.launched).toHaveLength(1));
-  expect(app.ensured.mock.calls).toEqual([["p1"]]);
+  expect(app.ensured.mock.calls).toEqual([["p1", true]]);
   expect(app.launched[0]).toMatchObject({
     projectId: NEW_PROJECT,
     initialMessage: { text: "Make refunds idempotent" },
     workspaceStrategy: { type: "root" },
   });
-  expect(app.bases.mock.calls).toEqual([["w2"]]);
 });
 
-it("a new thread beside another starts in a worktree from what Spinbox answers, and says what is amiss", async () => {
-  await using app = await openNewThread(
-    "beside-another",
-    async () => ({ workspaceId: "w1", dir: "/workspace/render" }),
-    undefined,
-    async () => ({ base: "origin/main", amiss: "main could not be fetched." }),
-  );
-
-  await app.send("Make refunds idempotent");
-
-  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
-  expect(app.bases.mock.calls).toEqual([["w1"]]);
-  expect(app.launched[0]).toMatchObject({
-    projectId: PROJECT_ID,
-    initialMessage: { text: "Make refunds idempotent" },
-    workspaceStrategy: { type: "worktree", baseRef: "origin/main" },
-  });
-  expect(app.launched[0]?.workspaceStrategy).not.toHaveProperty("startFromOrigin", true);
-  await expect.element(page.getByText("main could not be fetched.")).toBeVisible();
-});
+/** Has the new thread run in the workspace that runs already. */
+async function chooseRunning() {
+  await place().click();
+  await page.getByRole("option", { name: "ledger" }).click();
+  await expect.element(place()).toHaveTextContent("ledger");
+}
 
 it("a thread whose workspace is chosen starts there, and Spinbox makes none", async () => {
-  await using app = await openNewThread("chosen-workspace", async () => ({ workspaceId: "w2" }));
+  await using app = await openNewThread("chosen-workspace");
 
-  await place().click();
-  await page.getByRole("option", { name: "Render scenarios" }).click();
-  await expect.element(place()).toHaveTextContent("Render scenarios");
+  await chooseRunning();
   await app.send("Go on here");
 
   await vi.waitFor(() => expect(app.launched).toHaveLength(1));
   expect(app.ensured).not.toHaveBeenCalled();
-  expect(app.bases).not.toHaveBeenCalled();
   expect(app.launched[0]).toMatchObject({
     projectId: PROJECT_ID,
     workspaceStrategy: { type: "root" },
@@ -281,7 +240,7 @@ async function mayDo(scopes: ReadonlyArray<AuthEnvironmentScope> | undefined) {
 }
 
 it("a message sent before the workspace has said what its person may do waits in its thread, and goes once", async () => {
-  await using app = await openNewThread("sent-early", async () => ({ workspaceId: "w1" }));
+  await using app = await openNewThread("sent-early");
   await using session = await mayDo(undefined);
 
   await app.send("Make refunds idempotent");
@@ -294,11 +253,11 @@ it("a message sent before the workspace has said what its person may do waits in
   await vi.waitFor(() => expect(app.launched).toHaveLength(1));
   await expect.element(page.getByText(/^Starting the agent/)).not.toBeInTheDocument();
   expect(app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p1"]]);
+  expect(app.ensured.mock.calls).toEqual([["p1", true]]);
 });
 
 it("the button sends as early as Enter does", async () => {
-  await using app = await openNewThread("pressed-early", async () => ({ workspaceId: "w1" }));
+  await using app = await openNewThread("pressed-early");
   await using session = await mayDo(undefined);
 
   await page.getByTestId("composer-editor").click();
@@ -310,7 +269,7 @@ it("the button sends as early as Enter does", async () => {
 });
 
 it("a message to a workspace its person may only read is not sent, and they are told", async () => {
-  await using app = await openNewThread("read-only", async () => ({ workspaceId: "w1" }));
+  await using app = await openNewThread("read-only");
   await using _ = await mayDo([AuthOrchestrationReadScope]);
 
   await app.send("Make refunds idempotent");
@@ -324,13 +283,11 @@ it("a message to a workspace its person may only read is not sent, and they are 
   expect(app.launched).toEqual([]);
 });
 
-// What a thread already open meets too, and a new chat on a project that has a workspace open here.
+// What a thread already open meets too.
 describe("in a workspace that is chosen", () => {
   const openChosen = async (name: string) => {
-    const app = await openNewThread(name, async () => ({ workspaceId: "w2" }));
-    await place().click();
-    await page.getByRole("option", { name: "Render scenarios" }).click();
-    await expect.element(place()).toHaveTextContent("Render scenarios");
+    const app = await openNewThread(name);
+    await chooseRunning();
     return app;
   };
 

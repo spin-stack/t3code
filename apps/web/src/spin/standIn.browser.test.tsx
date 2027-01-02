@@ -1,6 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -26,7 +25,6 @@ import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
-import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -38,7 +36,6 @@ import {
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
-  PROJECT_ID,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
@@ -194,18 +191,19 @@ const saved = () => [
 ];
 
 /**
- * Opens Agents for a person with these projects, and with no workspace, or with ledger: told alone, or
- * open here with a chat on screen. A send is answered as the page does: the workspace told, then named,
- * then paired. Spinbox picks ledger where it is only told, and makes one else, which ensure may name.
+ * Opens Agents for a person with these projects, and with no workspace, or with ledger open here and a chat
+ * of it on screen. A send is answered as the page does: the workspace told, then named, then paired. ensure
+ * may say which.
  */
 async function openAgents({
   projects,
   ensure = async () => {},
   has = "none",
 }: {
-  readonly projects: ReadonlyArray<SpinboxProject>;
+  /** Undefined while the page has told none yet. */
+  readonly projects: ReadonlyArray<SpinboxProject> | undefined;
   readonly ensure?: (projectId: string) => Promise<ReturnType<typeof workspace> | void>;
-  readonly has?: "none" | "ledger told" | "ledger open";
+  readonly has?: "none" | "ledger open";
 }) {
   const stack = new AsyncDisposableStack();
   const drafts = useComposerDraftStore.getState();
@@ -285,18 +283,19 @@ async function openAgents({
   const had = has === "none" ? [] : [ledger];
   stack.use(stubGlobal("spinboxEnvironments", had));
   stack.use(stubGlobal("spinboxProjects", projects));
+  const tellProjects = (...told: ReadonlyArray<SpinboxProject>) => {
+    window.spinboxProjects = told;
+    window.dispatchEvent(new Event("spinbox:projects"));
+  };
   window.dispatchEvent(new Event("spinbox:projects"));
   tell(...had);
-  const ensured = vi.fn(async (projectId: string) => {
+  const ensured = vi.fn(async (projectId: string, _fresh: true) => {
     const named = await ensure(projectId);
-    if (has === "ledger told") return { workspaceId: ledger.workspaceId, dir: ledger.dir };
     const { workspaceId, dir } = named ?? madeFor(projectId);
     tell(...had, named ?? madeFor(projectId));
     return { workspaceId, dir };
   });
   stack.use(stubGlobal("spinboxEnsure", ensured));
-  const picked = has === "ledger told" ? { workspaceId: ledger.workspaceId } : {};
-  stack.use(stubGlobal("spinboxEnsurePreview", async () => picked));
   pair.mockReset();
   pair.mockImplementation(async (workspaceId) => {
     const at = workspaceId === made.workspaceId ? made.origin : window.location.origin;
@@ -322,6 +321,7 @@ async function openAgents({
     launched,
     ensured,
     tell,
+    tellProjects,
     thread,
     write: async (text: string) => {
       await composer().click();
@@ -357,12 +357,27 @@ async function staysSaid(says: string, settles: () => void) {
 
 const composer = () => page.getByTestId("composer-editor");
 const place = () => page.getByRole("combobox", { name: "Run on" });
+/** The project the chat on screen is of, which opens the list of them. */
+const heading = (project: string) => page.getByRole("combobox", { name: project, exact: true });
+/** What New chat, over the list, does. */
+const newChat = () => page.getByRole("button", { name: "New thread", exact: true }).click();
+/** What the list on screen offers, without the letters that stand for a project's icon. */
+const rows = () =>
+  page
+    .getByRole("option")
+    .elements()
+    .map((row) => {
+      const said = row.cloneNode(true) as Element;
+      for (const icon of said.querySelectorAll("svg")) icon.remove();
+      return said.textContent?.trim();
+    });
+const PAYMENTS = { id: "p-payments", name: "payments" };
 
 it("a person with a project and no workspace writes at once, and sending makes the workspace it runs in", async () => {
   await using app = await openAgents({ projects: [{ id: "p-first", name: "Web" }] });
 
   await expect.element(composer()).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  await expect.element(heading("Web")).toBeVisible();
   await shot("no-workspace");
   await expect.element(page.getByText(/^(Claude )?Opus 5\.6$/)).toBeVisible();
   await expect.element(place()).toHaveTextContent("New workspace");
@@ -378,7 +393,7 @@ it("a person with a project and no workspace writes at once, and sending makes t
   await userEvent.keyboard("{Enter}");
 
   await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p-first"]]);
+  expect(app.ensured.mock.calls).toEqual([["p-first", true]]);
   expect(pair.mock.calls).toEqual([[made.workspaceId, true]]);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
@@ -395,10 +410,7 @@ it("a person with a project and no workspace writes at once, and sending makes t
 it("a chat begun beside an open workspace runs in the one made for its project, not in the open one", async () => {
   await using app = await openAgents({
     has: "ledger open",
-    projects: [
-      { id: "p-payments", name: "payments" },
-      { id: "p-second", name: "Web" },
-    ],
+    projects: [PAYMENTS, { id: "p-second", name: "Web" }],
   });
   await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
   pair.mockClear();
@@ -413,7 +425,7 @@ it("a chat begun beside an open workspace runs in the one made for its project, 
   await userEvent.keyboard("{Enter}");
 
   await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p-second"]]);
+  expect(app.ensured.mock.calls).toEqual([["p-second", true]]);
   expect(pair.mock.calls).toEqual([[made.workspaceId, true]]);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
@@ -518,8 +530,7 @@ it("a workspace refused, then a pairing refused, are said, and the words stay un
 
 /** Takes the words on screen from Web to another of the person's projects. */
 async function choose(project: RegExp) {
-  const web = { name: "Web" };
-  await page.getByRole("button", web).or(page.getByRole("combobox", web)).first().click();
+  await heading("Web").click();
   await page.getByRole("option", { name: project }).click();
   await composer().click();
 }
@@ -539,10 +550,13 @@ it("a message goes to a workspace of the project it is sent in, not to one made 
   await expect.element(page.getByText("T3 Code did not start in made.")).toBeVisible();
 
   await choose(/^API/);
-  await expect.element(page.getByRole("button", { name: "API" })).toBeVisible();
+  await expect.element(heading("API")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p-tenth"], ["p-eleventh"]]);
+  expect(app.ensured.mock.calls).toEqual([
+    ["p-tenth", true],
+    ["p-eleventh", true],
+  ]);
   expect(pair.mock.calls.map(([workspaceId]) => workspaceId)).toEqual([
     "w-of-web",
     made.workspaceId,
@@ -552,10 +566,7 @@ it("a message goes to a workspace of the project it is sent in, not to one made 
 it("a message does not go to another project's workspace from one that has its own either", async () => {
   await using app = await openAgents({
     has: "ledger open",
-    projects: [
-      { id: "p-payments", name: "payments" },
-      { id: "p-sixteenth", name: "Web" },
-    ],
+    projects: [PAYMENTS, { id: "p-sixteenth", name: "Web" }],
     ensure: async (projectId) =>
       projectId === "p-sixteenth" ? madeFor(projectId, "w-of-web") : undefined,
   });
@@ -571,7 +582,10 @@ it("a message does not go to another project's workspace from one that has its o
   await choose(/^payments/);
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p-sixteenth"], ["p-payments"]]);
+  expect(app.ensured.mock.calls).toEqual([
+    ["p-sixteenth", true],
+    ["p-payments", true],
+  ]);
   expect(app.launched[0]?.environmentId).toBe(made.environmentId);
 });
 
@@ -611,7 +625,7 @@ it("Enter with an image alone, also one still being prepared, asks for a workspa
   const paste = { clipboardData, bubbles: true, cancelable: true };
   composer().element().dispatchEvent(new ClipboardEvent("paste", paste));
   await userEvent.keyboard("{Enter}");
-  await expect.poll(() => app.ensured.mock.calls).toEqual([["p-nineteenth"]]);
+  await expect.poll(() => app.ensured.mock.calls).toEqual([["p-nineteenth", true]]);
 });
 
 it("a person who looks at another chat and comes back finds their message waiting, and it is sent once", async () => {
@@ -687,22 +701,6 @@ it("a person who is elsewhere as the workspace is refused is told until they ope
   expect(app.launched).toEqual([]);
 });
 
-it("a person whose workspace was never opened here writes at once too, and it is the one named", async () => {
-  await using app = await openAgents({
-    has: "ledger told",
-    projects: [{ id: "p-payments", name: "payments" }],
-  });
-
-  await expect.element(place()).toHaveTextContent("ledger");
-  expect(pair).not.toHaveBeenCalled();
-  await app.write("Say what this repository is about");
-  await userEvent.keyboard("{Enter}");
-
-  await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.launched[0]?.environmentId).toBe(ENVIRONMENT_ID);
-  expect(pair.mock.calls).toEqual([[ledger.workspaceId, true]]);
-});
-
 it("a chat of a person who gave only a ChatGPT plan starts on Codex, and is sent to it", async () => {
   await using app = await openAgents({
     projects: [{ id: "p-seventh", name: "Web", agent: "codex" }],
@@ -766,7 +764,7 @@ const WEB_AND_API = [
 it("a chat the page asks for on a project is the one the client opens on", async () => {
   startOn("p-second");
   await using app = await openAgents({ projects: WEB_AND_API });
-  await expect.element(page.getByRole("button", { name: "Api" })).toBeVisible();
+  await expect.element(heading("Api")).toBeVisible();
   await expect.element(composer()).toHaveFocus();
   expect(window.spinboxStarting).toBeUndefined();
   expect(app.ensured).not.toHaveBeenCalled();
@@ -776,25 +774,24 @@ it("a chat the page asks for on a project is the one the client opens on", async
 
 it("a chat the page asks for begins over the one open, and again over its own", async () => {
   await using app = await openAgents({ projects: WEB_AND_API });
-  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  await expect.element(heading("Web")).toBeVisible();
   startOn("p-second");
-  await expect.element(page.getByRole("button", { name: "Api" })).toBeVisible();
+  await expect.element(heading("Api")).toBeVisible();
   startOn("p-first");
-  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  await expect.element(heading("Web")).toBeVisible();
   expect(app.ensured).not.toHaveBeenCalled();
 });
 
-it("a chat asked for on a project with a workspace open here is a new one in it", async () => {
+it("a chat asked for on a project with a workspace open here is in a new one too", async () => {
   await using app = await openAgents({
     has: "ledger open",
-    projects: [{ id: "p-payments", name: "payments" }, ...WEB_AND_API],
-    ensure: async () => ledger,
+    projects: [PAYMENTS, ...WEB_AND_API],
   });
   await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
   startOn("p-payments");
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
-  expect(app.ensured.mock.calls).toEqual([["p-payments"]]);
-  await expect.element(place()).not.toHaveTextContent("New workspace");
+  await expect.element(heading("payments")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+  expect(app.ensured).not.toHaveBeenCalled();
 });
 
 /** The person writes, slow ends, and they go on: all of it is in the chat under their hands. */
@@ -807,49 +804,34 @@ async function goesOnWriting(app: Awaited<ReturnType<typeof openAgents>>, slowEn
   expect(app.router.state.location.pathname).toBe(at);
 }
 
-it("a chat on a project that answers late does not take the place of one asked for since", async () => {
-  const late = Promise.withResolvers<void>();
-  await using app = await openAgents({
-    has: "ledger open",
-    projects: [{ id: "p-payments", name: "payments" }, ...WEB_AND_API],
-    ensure: () => late.promise.then(() => madeFor("p-payments")),
-  });
-  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
-  pair.mockClear();
-  startOn("p-payments");
-  await vi.waitFor(() => expect(app.ensured).toHaveBeenCalled());
-  startOn("p-second");
-  await expect.element(place()).toHaveTextContent("New workspace");
-
-  await goesOnWriting(app, late.resolve);
-  expect(pair).not.toHaveBeenCalled();
-});
-
-it("nor does one whose workspace wakes late take a person from the chat they went to", async () => {
+it("a workspace that opens late does not take the chat from the project chosen since", async () => {
   const woken = Promise.withResolvers<string>();
   await using app = await openAgents({
     has: "ledger open",
-    projects: [{ id: "p-payments", name: "payments" }],
-    ensure: async () => madeFor("p-payments"),
+    projects: [PAYMENTS, ...WEB_AND_API],
   });
-  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
-  pair.mockClear();
+  app.tell(ledger, { ...madeFor("p-payments"), label: "refunds" });
+  await newChat();
   pair.mockReturnValue(woken.promise);
-  startOn("p-payments");
-  await vi.waitFor(() => expect(pair.mock.calls).toEqual([[made.workspaceId]]));
-  await createNewThreadHandler(app.router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
-  await expect.element(composer()).toHaveTextContent("");
+  await place().click();
+  await page.getByRole("option", { name: "refunds" }).click();
+  await vi.waitFor(() => expect(pair.mock.calls).toContainEqual([made.workspaceId, true]));
+  await heading("payments").click();
+  await page.getByRole("option", { name: "Api" }).click();
+  await expect.element(heading("Api")).toBeVisible();
 
   await goesOnWriting(app, () => woken.resolve(`${made.origin}/pair#token=code`));
   await vi.waitFor(() => expect(saved()).toContain(made.environmentId));
   await userEvent.keyboard(", please");
   await expect.element(composer()).toHaveTextContent("Say what this repository is about, please");
+  await expect.element(heading("Api")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
 });
 
 it("a chat asked for on a project the person is not in leaves them at their own", async () => {
   startOn("p-gone");
   await using _ = await openAgents({ projects: WEB_AND_API });
-  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  await expect.element(heading("Web")).toBeVisible();
   expect(window.spinboxStarting).toBeUndefined();
 });
 
@@ -862,9 +844,9 @@ it("another of the person's projects is chosen for the words written, and no wor
   });
   await app.write("Say what this repository is about");
 
-  await page.getByRole("button", { name: "Web" }).click();
+  await heading("Web").click();
   await page.getByRole("option", { name: /^API/ }).click();
-  await expect.element(page.getByRole("button", { name: "API" })).toBeVisible();
+  await expect.element(heading("API")).toBeVisible();
   await expect.element(composer()).toHaveTextContent("Say what this repository is about");
 
   await place().click();
@@ -873,7 +855,157 @@ it("another of the person's projects is chosen for the words written, and no wor
   await composer().click();
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.launched).toHaveLength(1);
-  expect(app.ensured.mock.calls).toEqual([["p-fifth"]]);
+  expect(app.ensured.mock.calls).toEqual([["p-fifth", true]]);
+});
+
+it("a second chat on a project is in a workspace of its own, where the first one's runs", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: [PAYMENTS] });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  pair.mockClear();
+  await newChat();
+  await expect.element(heading("payments")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+  await shot("second-chat");
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-payments", true]]);
+  expect(pair.mock.calls).toEqual([[made.workspaceId, true]]);
+  expect(app.launched[0]?.environmentId).toBe(made.environmentId);
+});
+
+it("a new chat runs in a new workspace, or in any of its project's that runs, each named once", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: [PAYMENTS] });
+  const other = { ...madeFor("p-payments"), label: "refunds" };
+  app.tell(
+    ledger,
+    other,
+    { ...madeFor("p-payments", "w-asleep"), label: "asleep", state: "asleep" },
+    { ...madeFor("p-else", "w-else"), label: "another's" },
+  );
+  await newChat();
+  await place().click();
+  await expect.poll(rows).toEqual(["New workspace", "ledger", "refunds"]);
+  await shot("run-on");
+
+  // One open here, and back.
+  await page.getByRole("option", { name: "ledger" }).click();
+  await expect.element(place()).toHaveTextContent("ledger");
+  await place().click();
+  await page.getByRole("option", { name: "New workspace" }).click();
+  await expect.element(place()).toHaveTextContent("New workspace");
+
+  // One never opened here, with what is written by then.
+  await app.write("Say what this repository is about");
+  await place().click();
+  await page.getByRole("option", { name: "refunds" }).click();
+  await expect.element(place()).toHaveTextContent("refunds");
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: made.environmentId,
+    input: { initialMessage: { text: "Say what this repository is about" } },
+  });
+  expect(app.ensured).not.toHaveBeenCalled();
+});
+
+it("a workspace chosen that does not open is said, and the chat is where it was", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: [PAYMENTS] });
+  app.tell(ledger, { ...madeFor("p-payments"), label: "refunds" });
+  await newChat();
+  await app.write("Say what this repository is about");
+  pair.mockImplementation(() => Promise.reject(new Error("The host is full.")));
+  await place().click();
+  await page.getByRole("option", { name: "refunds" }).click();
+  await expect.element(page.getByText("The host is full.")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+});
+
+it("a new chat goes to any of the person's projects from the list under its name", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: [PAYMENTS, ...WEB_AND_API] });
+  await newChat();
+  await heading("payments").click();
+  await expect.poll(rows).toEqual(["payments", "Web", "Api"]);
+  await shot("projects");
+  await page.getByRole("option", { name: "Api" }).click();
+  await expect.element(heading("Api")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+
+  await app.write("Say what this repository is about");
+  await heading("Api").click();
+  await page.getByRole("combobox", { name: "Search projects" }).fill("pay");
+  await expect.poll(rows).toEqual(["payments"]);
+  await page.getByRole("option", { name: "payments" }).click();
+  await expect.element(heading("payments")).toBeVisible();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p-payments", true]]);
+});
+
+it("New thread in... has each project once, and begins its chat in a new workspace", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: [PAYMENTS, ...WEB_AND_API] });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  openCommandPalette({ open: "new-thread-in" });
+  await expect
+    .poll(rows)
+    .toEqual([
+      expect.stringMatching(/^payments/),
+      expect.stringMatching(/^Web/),
+      expect.stringMatching(/^Api/),
+    ]);
+  await page.getByRole("option", { name: /^payments/ }).click();
+  await expect.element(place()).toHaveTextContent("New workspace");
+});
+
+it("Agents opens on the project used last, and begins no chat before it is told which", async () => {
+  await using app = await openAgents({ has: "ledger open", projects: undefined });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  await app.router.navigate({ to: "/" });
+  {
+    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+  }
+  expect(app.router.state.location.pathname).toBe("/");
+  await act(async () => app.tellProjects(...WEB_AND_API, PAYMENTS));
+  await expect.element(heading("Web")).toBeVisible();
+  await expect.element(place()).toHaveTextContent("New workspace");
+});
+
+it("a chat with no workspace yet says what its agent does unasked as Spinbox told it, or not at all", async () => {
+  await using app = await openAgents({
+    projects: [
+      { ...PAYMENTS, runtimeMode: "auto" },
+      { id: "p-second", name: "Web" },
+    ],
+  });
+  const permissions = page.getByRole("button", { name: /^Permissions: / });
+  await expect.element(permissions).toHaveAccessibleName("Permissions: Auto");
+  await heading("payments").click();
+  await page.getByRole("option", { name: "Web" }).click();
+  await expect.element(heading("Web")).toBeVisible();
+  await expect.element(permissions).not.toBeInTheDocument();
+  await page.getByText(/^(Claude )?Opus 5\.6$/).click();
+  await expect.element(page.getByPlaceholder(/^Search models/)).toBeVisible();
+  await expect.element(permissions).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input).toMatchObject({ runtimeMode: "full-access" });
+});
+
+it("a chat left unsent is in the list under its project's name", async () => {
+  await using app = await openAgents({ projects: WEB_AND_API });
+  await app.write("Say what this repository is about");
+  await app.router.navigate({ to: "/" });
+  const row = page.getByTestId("sidebar-draft-row");
+  await expect.element(row.getByText("Web", { exact: true })).toBeVisible();
 });
 
 it("what is written in a chat with no workspace yet reaches no server", async () => {
@@ -885,10 +1017,7 @@ it("what is written in a chat with no workspace yet reaches no server", async ()
   using _opened = stubGlobal("spinboxOpened", opened);
   await using app = await openAgents({
     has: "ledger open",
-    projects: [
-      { id: "p-payments", name: "payments" },
-      { id: "p-twentyfirst", name: "Web" },
-    ],
+    projects: [PAYMENTS, { id: "p-twentyfirst", name: "Web" }],
   });
   app.tell(ledger, madeFor("p-payments"));
   const { workspaceId } = made;

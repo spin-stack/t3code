@@ -21,13 +21,13 @@ describe("the projects Spinbox tells", () => {
     expect(
       readSpinboxProjects([
         { id: "p1", name: "qboot" },
-        { id: "p2", name: "web", extra: true, agent: 3 },
-        { id: "p3", name: "api", agent: "codex" },
+        { id: "p2", name: "web", extra: true, agent: 3, runtimeMode: "unasked" },
+        { id: "p3", name: "api", agent: "codex", runtimeMode: "auto" },
       ]),
     ).toEqual([
       { id: "p1", name: "qboot" },
       { id: "p2", name: "web" },
-      { id: "p3", name: "api", agent: "codex" },
+      { id: "p3", name: "api", agent: "codex", runtimeMode: "auto" },
     ]);
   });
 
