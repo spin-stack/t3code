@@ -1,5 +1,10 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
+} from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -11,7 +16,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -22,6 +27,8 @@ import "~/components/ChatView";
 import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -234,4 +241,140 @@ it("a workspace Spinbox refuses is said, and the message is kept and sent nowher
     .element(page.getByTestId("composer-editor"))
     .toHaveTextContent("Make refunds idempotent");
   expect(app.launched).toEqual([]);
+});
+
+const mine = () =>
+  [...document.querySelectorAll('[data-message-role="user"]')].map((row) => row.textContent);
+
+/** What the workspace's T3 answers that this client may do in it, from now on and until disposed: not
+ * yet anything, as where the page has just loaded, for undefined. */
+async function mayDo(scopes: ReadonlyArray<AuthEnvironmentScope> | undefined) {
+  const served = globalThis.fetch;
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const unmount = appAtomRegistry.mount(session);
+  const ask = async (tag: "Success" | "Failure") => {
+    appAtomRegistry.refresh(session);
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(session)).toMatchObject({ _tag: tag, waiting: false }),
+    );
+  };
+  let answers = scopes;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname !== "/api/auth/session") return served(input, init);
+    if (!answers) return new Response(null, { status: 503 });
+    return Response.json({ ...(await (await served(input, init)).json()), scopes: answers });
+  };
+  await ask(scopes ? "Success" : "Failure");
+  const say = async (now: ReadonlyArray<AuthEnvironmentScope>) => {
+    answers = now;
+    await ask("Success");
+  };
+  return {
+    say,
+    [Symbol.asyncDispose]: async () => {
+      await say(AuthStandardClientScopes);
+      globalThis.fetch = served;
+      unmount();
+    },
+  };
+}
+
+it("a message sent before the workspace has said what its person may do waits in its thread, and goes once", async () => {
+  await using app = await openNewThread("sent-early", async () => ({ workspaceId: "w1" }));
+  await using session = await mayDo(undefined);
+
+  await app.send("Make refunds idempotent");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(mine()).toEqual([expect.stringContaining("Make refunds")]));
+  await expect.element(page.getByText(/^Starting the agent/)).toBeVisible();
+  expect(app.launched).toEqual([]);
+
+  await session.say(AuthStandardClientScopes);
+  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
+  await expect.element(page.getByText(/^Starting the agent/)).not.toBeInTheDocument();
+  expect(app.launched).toHaveLength(1);
+  expect(app.ensured.mock.calls).toEqual([["p1"]]);
+});
+
+it("the button sends as early as Enter does", async () => {
+  await using app = await openNewThread("pressed-early", async () => ({ workspaceId: "w1" }));
+  await using session = await mayDo(undefined);
+
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("Make refunds idempotent");
+  await page.getByRole("button", { name: "Submit message" }).click();
+  await vi.waitFor(() => expect(mine()).toHaveLength(1));
+  await session.say(AuthStandardClientScopes);
+  await vi.waitFor(() => expect(app.launched).toHaveLength(1));
+});
+
+it("a message to a workspace its person may only read is not sent, and they are told", async () => {
+  await using app = await openNewThread("read-only", async () => ({ workspaceId: "w1" }));
+  await using _ = await mayDo([AuthOrchestrationReadScope]);
+
+  await app.send("Make refunds idempotent");
+  await expect
+    .element(page.getByText("You may read this workspace's threads, and not write in them."))
+    .toBeVisible();
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveTextContent("Make refunds idempotent");
+  expect(mine()).toEqual([]);
+  expect(app.launched).toEqual([]);
+});
+
+// What a thread already open meets too, and a new chat on a project that has a workspace open here.
+describe("in a workspace that is chosen", () => {
+  const openChosen = async (name: string) => {
+    const app = await openNewThread(name, async () => ({ workspaceId: "w2" }));
+    await place().click();
+    await page.getByRole("option", { name: "Render scenarios" }).click();
+    await expect.element(place()).toHaveTextContent("Render scenarios");
+    return app;
+  };
+
+  it("a message sent before that is known is held, and goes once", async () => {
+    await using app = await openChosen("chosen-early");
+    await using session = await mayDo(undefined);
+
+    await app.send("Go on here");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Sending when ready" })).toBeVisible();
+    expect(app.launched).toEqual([]);
+
+    await session.say(AuthStandardClientScopes);
+    await vi.waitFor(() => expect(app.launched).toHaveLength(1));
+    await expect.element(page.getByTestId("composer-editor")).not.toHaveTextContent("Go on here");
+    expect(app.launched.map((l) => l.initialMessage?.text)).toEqual(["Go on here"]);
+    expect(app.ensured).not.toHaveBeenCalled();
+  });
+
+  it("one that its person goes on writing is theirs again", async () => {
+    await using app = await openChosen("chosen-edited");
+    await using session = await mayDo(undefined);
+
+    await app.send("Go on");
+    await userEvent.keyboard(" here");
+    await expect
+      .element(page.getByRole("button", { name: "Sending when ready" }))
+      .not.toBeInTheDocument();
+    await session.say(AuthStandardClientScopes);
+    await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
+    expect(app.launched).toEqual([]);
+    await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Go on here");
+  });
+
+  it("one that its person may not send is not, and they are told", async () => {
+    await using app = await openChosen("chosen-read-only");
+    await using session = await mayDo(undefined);
+
+    await app.send("Go on here");
+    await session.say([AuthOrchestrationReadScope]);
+    await expect
+      .element(page.getByText("You may read this workspace's threads, and not write in them."))
+      .toBeVisible();
+    await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Go on here");
+    expect(app.launched).toEqual([]);
+  });
 });

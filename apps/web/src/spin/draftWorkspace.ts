@@ -31,7 +31,8 @@ import { environmentCatalog } from "../connection/catalog";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject } from "../state/entities";
-import { environmentSession, sessionHasScope } from "../state/session";
+import { environmentSession, readEnvironmentScope, sessionHasScope } from "../state/session";
+import { answersWithin, neverSaid, onlyReads } from "./earlySend";
 import { waitForAtomValue } from "../state/waitForAtomValue";
 import type { ChatMessage } from "../types";
 import {
@@ -245,18 +246,22 @@ export interface SpinboxDraftWorkspace {
 }
 
 /**
- * Settles once the environment's T3 has granted this client the right to operate its threads or
- * said it does not, or after 30 s: T3's check then says which.
+ * Settles once the environment's T3 has granted this client the right to operate its threads. What it
+ * says instead, or not at all in 30 s, is thrown: T3's own check lets go of such a message with no word.
  */
-async function sessionAnswered(environmentId: EnvironmentId) {
-  await waitForAtomValue({
+async function mayWriteIn(environmentId: EnvironmentId, m: ReturnType<typeof useMessages>) {
+  const answered = await waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentSession.sessionStateAtom(environmentId),
     predicate: (session) =>
       sessionHasScope(session, AuthOrchestrationOperateScope) ||
       sessionDeniesScope(session, AuthOrchestrationOperateScope),
-    timeoutMs: 30_000,
+    timeoutMs: answersWithin,
   });
+  if (!answered) throw new Error(m(neverSaid));
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    throw new Error(m(onlyReads));
+  }
 }
 
 /** useSpinboxDraftWorkspace is the workspace Spinbox picks for an unsent draft. */
@@ -334,7 +339,7 @@ export function useSpinboxDraftWorkspace(
     if ("error" in opened) throw new Error(opened.error);
     const { environmentId, id } = await projectAt(opened.environmentId, opened.environment.dir);
     const { base, amiss } = await threadBase(workspaceId);
-    await sessionAnswered(environmentId);
+    await mayWriteIn(environmentId, m);
     const store = useComposerDraftStore.getState();
     const current = store.getDraftSession(draftId);
     if (!current || current.promotedTo) return setAsk(draftId, undefined);
