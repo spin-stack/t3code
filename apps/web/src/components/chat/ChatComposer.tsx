@@ -382,7 +382,7 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
-import { isStandIn } from "../../spin/standIn";
+import { useEarlySend } from "../../spin/earlySend";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -523,6 +523,8 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
+  /** Spinbox picks the workspace that this draft is sent in (spin/draftWorkspace). */
+  asksForWorkspace: boolean;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -760,6 +762,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerDraftTarget,
     environmentId,
     canOperateThread,
+    asksForWorkspace,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
     supportsQuestionAttachments,
@@ -2532,6 +2535,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
+  const earlySend = useEarlySend(environmentId, attachmentTargetKey, prompt, submissionBlocked);
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
@@ -3110,13 +3114,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (
-      (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
-      submissionBlocked ||
-      // Spinbox: with no workspace yet, sending is what makes one (spin/standIn).
-      (!isStandIn(environmentId) &&
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
-    ) {
+    // Spinbox: where it picks the workspace, sending is what asks for one, and waits for it.
+    if (!asksForWorkspace && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      event?.preventDefault();
+      if (hasMessageToSend) {
+        earlySend.hold(() => submitComposerRef.current(dispatchMode, sendIntent, options));
+      }
+      return false;
+    }
+    if ((activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) || submissionBlocked) {
       event?.preventDefault();
       return false;
     }
@@ -5569,7 +5575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
+                    canOperateThread={canOperateThread || asksForWorkspace}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}
@@ -5580,7 +5586,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     stopShortcutLabel={stopShortcutLabel}
                     voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
-                    isSendHeld={composerSendHeld}
+                    isSendHeld={composerSendHeld || earlySend.held}
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
