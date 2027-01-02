@@ -48,6 +48,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { observeResize } from "~/lib/observeResize";
+import { useSpinboxWorkspace } from "../../spin/workspace";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -114,6 +115,7 @@ export const ChatHeader = memo(function ChatHeader({
     : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
+  const workspace = useSpinboxWorkspace(activeThreadEnvironmentId);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
@@ -324,6 +326,7 @@ export const ChatHeader = memo(function ChatHeader({
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
+        workspace && (rightPanelOpen ? "pr-64 max-md:pr-32" : "pr-80 max-md:pr-48 lg:pr-96"),
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -333,7 +336,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className={cn("shrink", workspace && "max-sm:hidden")}>
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
@@ -366,7 +369,7 @@ export const ChatHeader = memo(function ChatHeader({
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className={cn(workspace && "max-sm:hidden")}>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>

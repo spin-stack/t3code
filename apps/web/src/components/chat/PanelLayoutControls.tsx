@@ -18,6 +18,11 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import {
+  SpinboxWorkspaceChip,
+  spinboxWorkspaceSays,
+  useSpinboxWorkspaceHere,
+} from "../../spin/workspace";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -64,16 +69,21 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
+  const workspace = useSpinboxWorkspaceHere();
   const threadPanelToggle = (
     <Toggle
-      className="relative shrink-0 [-webkit-app-region:no-drag]"
+      className={cn("relative shrink-0 [-webkit-app-region:no-drag]", workspace && "w-auto!")}
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label={gt`Toggle thread details panel`}
-      variant="ghost"
+      aria-label={workspace ? spinboxWorkspaceSays(workspace) : gt`Toggle thread details panel`}
+      variant={workspace ? "outline" : "ghost"}
       size="sm"
     >
-      <SquareMenuIcon className="size-4" />
+      {workspace ? (
+        <SpinboxWorkspaceChip workspace={workspace} />
+      ) : (
+        <SquareMenuIcon className="size-4" />
+      )}
     </Toggle>
   );
   const threadPanelControl = (
