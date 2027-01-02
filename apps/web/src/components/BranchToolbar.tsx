@@ -98,6 +98,7 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { OpensList } from "~/spin/DraftProject";
 import { isStandIn } from "~/spin/standIn";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
@@ -411,6 +412,7 @@ const RunContextSelector = memo(function RunContextSelector({
         ].join(" ")}
       >
         {triggerContent}
+        {isPanel ? null : <OpensList />}
       </MenuTrigger>
       <MenuPopup
         align="start"

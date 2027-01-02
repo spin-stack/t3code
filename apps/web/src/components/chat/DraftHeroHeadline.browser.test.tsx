@@ -61,7 +61,9 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(trigger?.textContent).toBe("No project");
     expect(document.activeElement).toBe(trigger);
   });
-  await expect.element(page.getByRole("combobox", { name: "Project: No project, change" })).toHaveFocus();
+  await expect
+    .element(page.getByRole("combobox", { name: "Project: No project, change" }))
+    .toHaveFocus();
 });
 
 it("lays a right-to-left project name out right to left in the project tooltip", async () => {

@@ -20,10 +20,7 @@ export function OpensList() {
 interface DraftProjectProps {
   readonly name: string;
   /** What gives the icon: none, for a chat of no project. */
-  readonly icon: Pick<
-    ComponentProps<typeof ProjectFavicon>,
-    "project" | "fallbackProjects"
-  > | null;
+  readonly icon: Pick<ComponentProps<typeof ProjectFavicon>, "project" | "fallbackProjects"> | null;
 }
 
 export function TitleProject({ name, icon }: DraftProjectProps) {

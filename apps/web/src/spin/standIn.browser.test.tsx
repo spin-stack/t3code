@@ -365,8 +365,10 @@ const heading = (project: string) =>
 const project = () => page.getByRole("heading").getByRole("combobox");
 /** What the line under the composer has, in its order: each control by its name for a screen reader. */
 const strip = () => document.querySelector<HTMLElement>('[data-slot="composer-context-strip"]');
-const under = () =>
-  [...(strip()?.querySelectorAll("button") ?? [])].map((control) => control.ariaLabel);
+const controls = () => [...(strip()?.querySelectorAll("button") ?? [])];
+const under = () => controls().map((control) => control.ariaLabel);
+const ARROW = "svg.lucide-chevron-down";
+const arrows = () => controls().map((control) => control.querySelector(ARROW) !== null);
 /** What New chat, over the list, does. */
 const newChat = () => page.getByRole("button", { name: "New thread", exact: true }).click();
 /** What the list on screen offers, without the letters that stand for a project's icon. */
@@ -1007,7 +1009,7 @@ it("a new chat's project is a button in its title, with the project's icon and a
     return {
       name: button.ariaLabel,
       bordered: borderTopWidth !== "0px" && !/^transparent|[,/] ?0\)$/.test(borderTopColor),
-      arrow: button.querySelector("svg.lucide-chevron-down") !== null,
+      arrow: button.querySelector(ARROW) !== null,
       icon: button.firstElementChild?.ariaHidden === "true",
       asLargeAsTheTitle: title != null && fontSize === getComputedStyle(title).fontSize,
     };
@@ -1025,6 +1027,8 @@ it("a new chat's project is a button in its title, with the project's icon and a
   await page.getByRole("option", { name: "ledger" }).click();
   await expect.element(place()).toHaveTextContent("ledger");
   await expect.poll(looks).toEqual(control);
+  // And each control under the composer has its arrow: the project, the workspace, its checkout, its branch.
+  await expect.poll(arrows).toEqual(under().map(() => true));
   await shot("title-in-a-workspace");
 });
 
@@ -1037,11 +1041,12 @@ it("where a new chat runs reads in one line under it, and its project changes th
     ],
   });
   await newChat();
-  await expect
-    .poll(under)
-    .toEqual(["Project: payments, change", "Run on", "Permissions: Auto"]);
+  await expect.poll(under).toEqual(["Project: payments, change", "Run on", "Permissions: Auto"]);
   await app.write("Say what this repository is about");
-  await page.elementLocator(strip()!).getByRole("combobox", { name: /^Project: / }).click();
+  await page
+    .elementLocator(strip()!)
+    .getByRole("combobox", { name: /^Project: / })
+    .click();
   await expect.poll(rows).toEqual(["payments", "Web"]);
   await page.getByRole("option", { name: "Web" }).click();
   await expect.poll(under).toEqual(["Project: Web, change", "Run on", "Permissions: Auto"]);
@@ -1060,7 +1065,7 @@ it("a long project name stays in the title and in the line under the composer on
   await using _ = await openAgents({ projects: [{ id: "p-long", name }], width: 390 });
   await expect.element(project()).toBeVisible();
   await expect.poll(under).toEqual([`Project: ${name}, change`, "Run on"]);
-  for (const control of [project().element(), ...(strip()?.querySelectorAll("button") ?? [])]) {
+  for (const control of [project().element(), ...controls()]) {
     const { left, right } = control.getBoundingClientRect();
     expect(left).toBeGreaterThanOrEqual(0);
     expect(right).toBeLessThanOrEqual(390);

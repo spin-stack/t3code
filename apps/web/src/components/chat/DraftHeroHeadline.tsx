@@ -223,11 +223,7 @@ export function DraftHeroHeadline({
       onOpenAddProject={openAddProject}
     />
   ) : (
-    <button
-      type="button"
-      onClick={openAddProject}
-      className={TITLE_PROJECT_CLASS}
-    >
+    <button type="button" onClick={openAddProject} className={TITLE_PROJECT_CLASS}>
       <TitleProject name={resolvedProjectTitle ?? gt`Add a project`} icon={icon} />
     </button>
   );
