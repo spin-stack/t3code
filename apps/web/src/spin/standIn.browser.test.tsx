@@ -1060,6 +1060,29 @@ it("where a new chat runs reads in one line under it, and its project changes th
   await expect.poll(under).not.toContain("Project: Web, change");
 });
 
+// The page around the client has controls too. After one of those, as after another window, the press on one of
+// these also gives the client the focus, and the composer takes that. Playwright gives it before the press.
+it("a control keeps its list open when the press that opened it came from outside the client", async () => {
+  await using _ = await openAgents({
+    has: "ledger open",
+    projects: [{ ...PAYMENTS, runtimeMode: "auto" }, { id: "p-second", name: "Web" }],
+  });
+  await newChat();
+  await expect.poll(under).toEqual(["Project: payments, change", "Run on", "Permissions: Auto"]);
+  const model = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]")!;
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  for (const control of [project().element(), ...controls(), model]) {
+    window.addEventListener("mousedown", () => window.dispatchEvent(new FocusEvent("focus")), {
+      once: true,
+    });
+    await page.elementLocator(control).click();
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect.soft(control.ariaExpanded, control.ariaLabel ?? "").toBe("true");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => control.ariaExpanded).toBe("false");
+  }
+});
+
 it("a long project name stays in the title and in the line under the composer on a phone", async () => {
   const name = "a-project-whose-name-is-much-longer-than-a-phone-is-wide-and-then-some";
   await using _ = await openAgents({ projects: [{ id: "p-long", name }], width: 390 });
