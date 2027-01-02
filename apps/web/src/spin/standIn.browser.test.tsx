@@ -1,5 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- the app is real; its socket is the one fake layer (test/fakeEnvironment)
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -25,6 +26,7 @@ import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
+import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -36,6 +38,7 @@ import {
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
+  PROJECT_ID,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
@@ -792,6 +795,55 @@ it("a chat asked for on a project with a workspace open here is a new one in it"
   await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
   expect(app.ensured.mock.calls).toEqual([["p-payments"]]);
   await expect.element(place()).not.toHaveTextContent("New workspace");
+});
+
+/** The person writes, slow ends, and they go on: all of it is in the chat under their hands. */
+async function goesOnWriting(app: Awaited<ReturnType<typeof openAgents>>, slowEnds: () => void) {
+  const at = app.router.state.location.pathname;
+  await app.write("Say what");
+  slowEnds();
+  await userEvent.keyboard(" this repository is about");
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+  expect(app.router.state.location.pathname).toBe(at);
+}
+
+it("a chat on a project that answers late does not take the place of one asked for since", async () => {
+  const late = Promise.withResolvers<void>();
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [{ id: "p-payments", name: "payments" }, ...WEB_AND_API],
+    ensure: () => late.promise.then(() => madeFor("p-payments")),
+  });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  pair.mockClear();
+  startOn("p-payments");
+  await vi.waitFor(() => expect(app.ensured).toHaveBeenCalled());
+  startOn("p-second");
+  await expect.element(place()).toHaveTextContent("New workspace");
+
+  await goesOnWriting(app, late.resolve);
+  expect(pair).not.toHaveBeenCalled();
+});
+
+it("nor does one whose workspace wakes late take a person from the chat they went to", async () => {
+  const woken = Promise.withResolvers<string>();
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [{ id: "p-payments", name: "payments" }],
+    ensure: async () => madeFor("p-payments"),
+  });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  pair.mockClear();
+  pair.mockReturnValue(woken.promise);
+  startOn("p-payments");
+  await vi.waitFor(() => expect(pair.mock.calls).toEqual([[made.workspaceId]]));
+  await createNewThreadHandler(app.router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await expect.element(composer()).toHaveTextContent("");
+
+  await goesOnWriting(app, () => woken.resolve(`${made.origin}/pair#token=code`));
+  await vi.waitFor(() => expect(saved()).toContain(made.environmentId));
+  await userEvent.keyboard(", please");
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about, please");
 });
 
 it("a chat asked for on a project the person is not in leaves them at their own", async () => {
