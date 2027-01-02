@@ -52,10 +52,12 @@ const pair = vi.hoisted(() => {
 // that of the workspace a send makes, which has an id, an address, a project and models of its own.
 const made = vi.hoisted(() => ({
   workspaceId: "w-made",
-  environmentId: "environment-made",
+  environmentId: "7d3e9a52-c6f1-4b08-a4d7-e19b5c2f8036",
   projectId: "project-made",
   origin: "https://w-made.spinbox.invalid",
   dir: "/workspace/made",
+  /** What its server is asked over its socket. */
+  asked: [] as Array<readonly [method: string, input: unknown]>,
 }));
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -108,10 +110,16 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
         session: {
           ...lease.session,
           client: new Proxy(lease.session.client, {
-            get: (client, method, receiver) =>
-              method === ORCHESTRATION_V2_WS_METHODS.subscribeShell
-                ? shell
-                : Reflect.get(client, method, receiver),
+            get: (client, method: string, receiver) => {
+              const call =
+                method === ORCHESTRATION_V2_WS_METHODS.subscribeShell
+                  ? shell
+                  : Reflect.get(client, method, receiver);
+              return (input: unknown) => {
+                made.asked.push([method, input]);
+                return call(input);
+              };
+            },
           }),
           initialConfig: Effect.map(lease.session.initialConfig, own),
           subscribeServerConfig: () =>
@@ -763,4 +771,42 @@ it("another of the person's projects is chosen for the words written, and no wor
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.ensured.mock.calls).toEqual([["p-fifth"]]);
+});
+
+it("what is written in a chat with no workspace yet reaches no server", async () => {
+  const { environmentId } = made;
+  using _made = { [Symbol.dispose]: () => void (made.environmentId = environmentId) };
+  made.environmentId = STAND_IN;
+  made.asked = [];
+  const opened = vi.fn<(workspaceId: string, error?: string) => void>();
+  using _opened = stubGlobal("spinboxOpened", opened);
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [
+      { id: "p-payments", name: "payments" },
+      { id: "p-twentyfirst", name: "Web" },
+    ],
+  });
+  app.tell(ledger, madeFor("p-payments"));
+  const { workspaceId } = made;
+  window.dispatchEvent(new CustomEvent("spinbox:open", { detail: { workspaceId } }));
+  // Connected, or refused.
+  await expect
+    .poll(() => made.asked.length > 0 || opened.mock.calls.some(([id]) => id === workspaceId))
+    .toBe(true);
+
+  openCommandPalette({ open: "new-thread-in" });
+  await page.getByRole("option", { name: /^Web/ }).first().click();
+  await expect.element(place()).toHaveTextContent("New workspace");
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  await app.write("Say what this is: @src");
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  const paste = { clipboardData, bubbles: true, cancelable: true };
+  composer().element().dispatchEvent(new ClipboardEvent("paste", paste));
+  await expect.element(page.getByText("shot.png")).toBeVisible();
+  // Well past what the composer waits for more of a name before it searches (state/queries).
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(made.asked).toEqual([]);
+  expect(saved()).toEqual([ENVIRONMENT_ID]);
 });
