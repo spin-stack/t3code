@@ -54,6 +54,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { SpinboxWorkspaceCard, useSpinboxWorkspace, withoutSaid } from "../../spin/workspace";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -110,7 +111,9 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 );
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const workspace = useSpinboxWorkspace(props.environmentId);
+  const shownItems = useClientSettings(resolveThreadDetailsVisibility);
+  const visible = workspace ? withoutSaid(shownItems) : shownItems;
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
@@ -181,7 +184,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
-        .join()}:${showChanges}`}
+        .join()}:${showChanges}:${workspace?.blocks.map((block) => block.rows.length).join()}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -360,6 +363,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
+            {workspace ? <SpinboxWorkspaceCard workspace={workspace} /> : null}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} />
 
