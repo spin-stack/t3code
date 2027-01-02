@@ -1,16 +1,18 @@
-// A chat of a project that no workspace open here is of begins with no server behind it. Its draft names the
-// stand-in, the id of an environment the catalog never holds: in no list, and never connected to. T3 saves that
-// id with the draft and as the last project used, as it does any. What is read by id answers for it: the project
-// here, the models in standInEnvironment. Sending has Spinbox give a workspace (draftWorkspace).
+// A new chat of a project begins with no server behind it. Its draft names the stand-in, the id of an
+// environment the catalog never holds, and never connected to. T3 saves that id with the draft and as the
+// last project used, as it does any. What is read by id answers for it: the project here, the models in
+// standInEnvironment. Sending has Spinbox make a workspace (draftWorkspace).
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -22,6 +24,8 @@ export interface SpinboxProject {
   readonly name: string;
   /** The agent its chats start on, by T3's id, where Spinbox knows one to have a credential. */
   readonly agent?: string;
+  /** How much the agent of its next workspace does unasked, where Spinbox has read it. */
+  readonly runtimeMode?: RuntimeMode;
 }
 
 declare global {
@@ -30,6 +34,7 @@ declare global {
   }
 }
 
+const isRuntimeMode = Schema.is(RuntimeMode);
 const text = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /** readSpinboxProjects is what the page told, each entry whole or dropped: another origin's word. */
@@ -39,22 +44,38 @@ export function readSpinboxProjects(told: unknown): SpinboxProject[] {
     if (typeof p !== "object" || p === null) return [];
     const r = p as Record<string, unknown>;
     if (!text(r.id) || !text(r.name)) return [];
-    return [{ id: r.id, name: r.name, ...(text(r.agent) ? { agent: r.agent } : {}) }];
+    return [
+      {
+        id: r.id,
+        name: r.name,
+        ...(text(r.agent) ? { agent: r.agent } : {}),
+        ...(isRuntimeMode(r.runtimeMode) ? { runtimeMode: r.runtimeMode } : {}),
+      },
+    ];
   });
 }
 
+/** What is told before the page has read the person's projects, which is not that they have none. */
+export const UNTOLD: ReadonlyArray<SpinboxProject> = [];
+
 /** The projects Spinbox tells. The same list while it tells the same: the page tells it often. */
 export const spinboxProjectsAtom = Atom.make((get): ReadonlyArray<SpinboxProject> => {
-  if (typeof window === "undefined") return [];
+  if (typeof window === "undefined") return UNTOLD;
   const page = window;
-  const read = () => readSpinboxProjects(page.spinboxProjects);
+  const read = () =>
+    page.spinboxProjects === undefined ? UNTOLD : readSpinboxProjects(page.spinboxProjects);
   const told = () => {
     const next = read();
-    const kept = Option.getOrUndefined(get.self<ReadonlyArray<SpinboxProject>>()) ?? [];
+    const kept = Option.getOrUndefined(get.self<ReadonlyArray<SpinboxProject>>()) ?? UNTOLD;
     const same =
+      kept !== UNTOLD &&
       kept.length === next.length &&
       kept.every(
-        (p, i) => p.id === next[i]?.id && p.name === next[i]?.name && p.agent === next[i]?.agent,
+        (p, i) =>
+          p.id === next[i]?.id &&
+          p.name === next[i]?.name &&
+          p.agent === next[i]?.agent &&
+          p.runtimeMode === next[i]?.runtimeMode,
       );
     if (!same) get.setSelf(next);
   };
@@ -89,11 +110,14 @@ const startsOn = (agent: string | undefined): ModelSelection => {
   return { instanceId: ProviderInstanceId.make(known), model: startsOnModel(known) };
 };
 
-const project = ({ id, name, agent }: SpinboxProject): OrchestrationProjectShell => ({
+/** A project of Spinbox's as T3 has its own: of the stand-in. */
+export const standInProject = ({ id, name, agent }: SpinboxProject): EnvironmentProject => ({
+  environmentId: STAND_IN,
   id: ProjectId.make(id),
   title: name,
-  // No directory: what reads one is not asked before the workspace is there.
-  workspaceRoot: `/${id}`,
+  // No directory: what reads one is not asked before the workspace is there. T3 keeps a project's one
+  // unsent draft by this, as it does by the id of a project it has no more of.
+  workspaceRoot: id,
   repositoryIdentity: null,
   defaultModelSelection: startsOn(agent),
   scripts: [],
@@ -101,11 +125,15 @@ const project = ({ id, name, agent }: SpinboxProject): OrchestrationProjectShell
   updatedAt: "1970-01-01T00:00:00.000Z",
 });
 
+/** Each one told, with a workspace or none: a draft kept since is still of its project. */
+export const standInProjectsAtom = Atom.make((get) =>
+  get(spinboxProjectsAtom).map(standInProject),
+).pipe(Atom.withLabel("spinbox-stand-in-projects"));
+
 const standInSnapshotAtom = Atom.make((get): OrchestrationV2ShellSnapshot => ({
   schemaVersion: 1,
   snapshotSequence: 0,
-  // Each one told, with a workspace or none: a draft kept since is still of its project.
-  projects: get(spinboxProjectsAtom).map(project),
+  projects: get(standInProjectsAtom),
   threads: [],
   archivedThreads: [],
 })).pipe(Atom.withLabel("spinbox-stand-in-snapshot"));

@@ -194,6 +194,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import { spinboxFramed } from "../spin/names";
+import { standInProjectsAtom } from "../spin/standIn";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
@@ -932,6 +933,8 @@ function isOptimisticDropReleased(input: {
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   const projects = useProjects();
+  // Spinbox: what the row of a draft with no workspace yet reads of its project.
+  const standInProjects = useAtomValue(standInProjectsAtom);
   const environments = useEnvironmentIdentities();
   const allServerConfigs = useServerConfigEnvironmentIds();
   const serverConfigs =
@@ -946,16 +949,23 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectByKey = new Map(
-    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+    [...projects, ...standInProjects].map(
+      (project) => [`${project.environmentId}:${project.id}`, project] as const,
+    ),
   );
-  const projectDisplayNameByKey = projectDisplayNamesByKey(
-    projects,
-    projectGroups.map((group) => ({
-      key: group.projectKey,
-      label: group.displayName,
-      memberProjectRefs: group.memberProjectRefs,
-    })),
-  );
+  const projectDisplayNameByKey = new Map([
+    ...projectDisplayNamesByKey(
+      projects,
+      projectGroups.map((group) => ({
+        key: group.projectKey,
+        label: group.displayName,
+        memberProjectRefs: group.memberProjectRefs,
+      })),
+    ),
+    ...standInProjects.map(
+      (project) => [`${project.environmentId}:${project.id}`, project.title] as const,
+    ),
+  ]);
   return {
     environments,
     projects,

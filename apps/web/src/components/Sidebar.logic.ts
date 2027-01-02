@@ -49,6 +49,7 @@ import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-r
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
+import { framed } from "../spin/hidden";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -1036,13 +1037,18 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** An environment filter restricts automatic targets to the visible groups. */
+/**
+ * An environment filter restricts automatic targets to the visible groups. Spinbox's New chat always
+ * begins at once, and the composer has the list of projects.
+ */
 export function shouldCreateNewThreadInCurrentProject(
   hasEnvironmentFilter: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
 ): boolean {
-  return !hasEnvironmentFilter && (openProjectGroupCount === 1 || projectGroupCount === 0);
+  return (
+    !hasEnvironmentFilter && (framed() || openProjectGroupCount === 1 || projectGroupCount === 0)
+  );
 }
 
 /**

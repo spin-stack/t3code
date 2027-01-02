@@ -523,7 +523,7 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
-  /** Spinbox picks the workspace that this draft is sent in (spin/draftWorkspace). */
+  /** Sending this draft makes its workspace (spin/draftWorkspace). */
   asksForWorkspace: boolean;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
@@ -582,6 +582,8 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
+  /** Whether runtimeMode is what the thread starts in, and not T3's default for want of an answer. */
+  runtimeModeKnown: boolean;
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
@@ -3114,7 +3116,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    // Spinbox: where it picks the workspace, sending is what asks for one, and waits for it.
+    // Spinbox: in a new workspace, sending is what asks for one, and waits for it.
     if (!asksForWorkspace && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
       if (hasMessageToSend) {
@@ -3530,7 +3532,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onPromptEdit={editPromptFromTraitsStable}
         compatibleRuntimeMode={compatibleRuntimeMode}
         defaultRuntimeMode={props.defaultRuntimeMode}
-        compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
+        compatibleRuntimeModeOptions={props.runtimeModeKnown ? compatibleRuntimeModeOptions : []}
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
@@ -5575,7 +5577,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread || asksForWorkspace}
+                    canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

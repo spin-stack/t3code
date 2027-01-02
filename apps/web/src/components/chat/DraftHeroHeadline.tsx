@@ -57,6 +57,8 @@ import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
+import { moveDraftToNewWorkspace } from "~/spin/draftWorkspace";
+import { isStandIn } from "~/spin/standIn";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
@@ -163,6 +165,7 @@ export function DraftHeroHeadline({
       return;
     }
     pendingScratchRef.current = null;
+    if (isStandIn(project.environmentId)) return moveDraftToNewWorkspace(draftId, project.id);
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
@@ -338,7 +341,13 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
+    ? [
+        ...menuEntries.map(({ group }) => group.projectKey),
+        // Spinbox: the list has every project of the person's, and its page makes another.
+        ...(pickableGroups.some((group) => isStandIn(group.environmentId))
+          ? []
+          : [ADD_PROJECT_VALUE]),
+      ]
     : activeProjectKey.length > 0
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;

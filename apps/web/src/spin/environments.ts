@@ -35,7 +35,6 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { forgetClientId } from "../lib/backgroundActivityReporter";
 import { front, onShown, useInFront } from "./inFront";
-import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -68,12 +67,7 @@ export interface SpinboxEnvironment {
  */
 type SpinboxLanding =
   | { readonly to: "chat"; readonly threadId: string }
-  | {
-      readonly to: "new";
-      /** Whether the person still waits for it, asked as it is about to show. */
-      readonly wanted?: () => boolean;
-      readonly landed?: () => void;
-    }
+  | { readonly to: "new" }
   | { readonly to: "here" }
   | {
       readonly to: "shown";
@@ -145,12 +139,12 @@ function inSpinbox(): boolean {
   return typeof window !== "undefined" && typeof window.spinboxPair === "function";
 }
 
-/** The environments Spinbox has told, kept current as it tells them again. */
 // What the page last told, read once per telling: the shim replaces window.spinboxEnvironments and
 // then says so, so the parse is kept until the list it was made from changes.
 let readFrom: unknown;
 let read: SpinboxEnvironment[] = [];
-function snapshot(): SpinboxEnvironment[] {
+/** The environments Spinbox has told, as it last did. */
+export function readToldEnvironments(): SpinboxEnvironment[] {
   const told = typeof window === "undefined" ? undefined : window.spinboxEnvironments;
   if (told !== readFrom) {
     readFrom = told;
@@ -162,13 +156,14 @@ function subscribe(changed: () => void): () => void {
   window.addEventListener("spinbox:environments", changed);
   return () => window.removeEventListener("spinbox:environments", changed);
 }
+/** The environments Spinbox has told, kept current as it tells them again. */
 export function useSpinboxEnvironments(): SpinboxEnvironment[] {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribe, readToldEnvironments, readToldEnvironments);
 }
 
 /** The workspace as Spinbox tells it, waiting a while for a telling that has it: one just made. */
 function toldEnvironment(workspaceId: string): Promise<SpinboxEnvironment> {
-  const find = () => snapshot().find((e) => e.workspaceId === workspaceId);
+  const find = () => readToldEnvironments().find((e) => e.workspaceId === workspaceId);
   const now = find();
   if (now !== undefined) return Promise.resolve(now);
   return new Promise((resolve, reject) => {
@@ -211,6 +206,20 @@ export function savedEnvironmentId(
   return pairedAt(catalog, environment)
     .map((route) => route.target.environmentId)
     .find((id) => told === "" || id === told);
+}
+
+/**
+ * The Spinbox project whose checkout is at dir in a saved environment: undefined for a workspace of
+ * no project, and for another folder of the workspace, which a new one would not have.
+ */
+export function spinboxProjectAt(
+  environmentId: EnvironmentId,
+  dir: string | undefined,
+  environments: ReadonlyArray<SpinboxEnvironment>,
+  catalog: EnvironmentCatalogState,
+): string | undefined {
+  return environments.find((e) => e.dir === dir && savedEnvironmentId(catalog, e) === environmentId)
+    ?.projectId;
 }
 
 /**
@@ -720,10 +729,7 @@ export function useOpenSpinboxEnvironment() {
         });
       } else if (landing.to === "new") {
         const project = await projectAt(environmentId, environment.dir);
-        if (landing.wanted?.() === false) return;
-        const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
-        if (opened) chooseWorkspace(opened.draftId, "manual");
-        landing.landed?.();
+        await handleNewThread(scopeProjectRef(project.environmentId, project.id));
       } else if (landing.to === "shown" && landing.environmentId !== environmentId) {
         const shown = router.state.matches
           .map((match) => match.params as { environmentId?: string; threadId?: string })

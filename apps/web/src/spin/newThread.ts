@@ -1,38 +1,21 @@
-// What a new thread's draft says of its workspace, for spin/draftWorkspace: T3's choice of an
-// environment, "manual" for one chosen and "auto" for the one Spinbox picks.
-import type { DraftId } from "../composerDraftStore";
-import { useComposerDraftStore } from "../composerDraftStore";
-import { framed } from "./hidden";
+// A new chat of a project of Spinbox's begins in a new workspace (standIn), whichever of the project's is
+// on screen: two chats in one checkout step on each other. One that runs is chosen in the composer.
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
-interface InPlace {
-  readonly branch?: string | null;
-  readonly worktreePath?: string | null;
-  readonly group?: unknown;
-}
+import { environmentCatalog } from "../connection/catalog";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProject } from "../state/entities";
+import { readToldEnvironments, spinboxProjectAt } from "./environments";
+import { standInRef } from "./standIn";
 
-/**
- * whereSpinboxPicks is T3's new-thread handler whose draft starts where Spinbox picks, whatever the
- * one it reused was left at; but for a thread asked on a branch, a worktree or a group, which are
- * some workspace's. Outside Spinbox, the handler.
- */
-export function whereSpinboxPicks<
-  P,
-  O extends InPlace,
-  R extends { readonly draftId: DraftId } | null,
->(handler: (project: P, options?: O) => Promise<R>): (project: P, options?: O) => Promise<R> {
-  return async (project, options) => {
-    const opened = await handler(project, options);
-    const inPlace =
-      options !== undefined &&
-      (options.branch != null || options.worktreePath != null || options.group !== undefined);
-    if (opened !== null && framed() && !inPlace) {
-      chooseWorkspace(opened.draftId, "auto");
-    }
-    return opened;
-  };
-}
-
-/** Whether the draft starts in the workspace it shows ("manual"), or where Spinbox picks ("auto"). */
-export function chooseWorkspace(draftId: DraftId, environmentSelection: "auto" | "manual"): void {
-  useComposerDraftStore.getState().setDraftThreadContext(draftId, { environmentSelection });
+/** Where a new chat begins that names project, and not a place in it. */
+export function inNewWorkspace(project: EnvironmentProject): EnvironmentProject {
+  const projectId = spinboxProjectAt(
+    project.environmentId,
+    project.workspaceRoot,
+    readToldEnvironments(),
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+  );
+  // One the page does not tell, as of a project the person left, has no new workspace.
+  return (projectId !== undefined && readProject(standInRef(projectId))) || project;
 }
