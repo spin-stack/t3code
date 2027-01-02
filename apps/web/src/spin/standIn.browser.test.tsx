@@ -39,7 +39,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
-import { render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 // Whether Spinbox frames the client is read as it loads (noPrimary.ts), so before any import.
 const pair = vi.hoisted(() => {
@@ -334,6 +334,14 @@ function hear() {
   });
   observer.observe(document.body, { subtree: true, childList: true });
   return { heard, [Symbol.dispose]: () => observer.disconnect() };
+}
+
+/** Has `says` on screen once `settles`, and past the 5 s that a toast with no time of its own stays. */
+async function staysSaid(says: string, settles: () => void) {
+  using _timers = fakeTimers({ shouldAdvanceTime: true });
+  settles();
+  await expect.element(page.getByText(says)).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
 }
 
 const composer = () => page.getByTestId("composer-editor");
@@ -636,8 +644,7 @@ it("a message whose person is elsewhere as its workspace is ready is kept, and s
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
   await app.router.navigate({ to: "/" });
-  makes.resolve();
-  await expect.element(page.getByText("The thread's workspace is ready")).toBeVisible();
+  await staysSaid("The thread's workspace is ready", makes.resolve);
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Open draft" }).click();
@@ -648,6 +655,25 @@ it("a message whose person is elsewhere as its workspace is ready is kept, and s
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]?.environmentId).toBe(made.environmentId);
   expect(app.ensured).toHaveBeenCalledTimes(1);
+});
+
+it("a person who is elsewhere as the workspace is refused is told until they open the draft", async () => {
+  const makes = Promise.withResolvers<void>();
+  await using app = await openAgents({
+    projects: [{ id: "p-twentieth", name: "Web" }],
+    ensure: () => makes.promise,
+  });
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
+  await app.router.navigate({ to: "/" });
+  const why = "no machine has room for it";
+  await staysSaid(why, () => makes.reject(new Error(why)));
+
+  await page.getByRole("button", { name: "Open draft" }).click();
+  await expect.element(composer()).toHaveTextContent(words);
+  expect(app.launched).toEqual([]);
 });
 
 it("a person whose workspace was never opened here writes at once too, and it is the one named", async () => {
