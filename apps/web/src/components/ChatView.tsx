@@ -4750,13 +4750,17 @@ export default function ChatView(props: ChatViewProps) {
                                   projectId={activeThread.projectId}
                                   worktreePath={activeThread.worktreePath}
                                   isServerThread={isServerThread}
-                                  showGitControls={workspaceModesOffered && !draftWorkspace.make}
+                                  showGitControls={
+                                    workspaceModesOffered &&
+                                    (!draftWorkspace.make || !!draftWorkspace.ownCheckout)
+                                  }
+                                  ownCheckout={draftWorkspace.ownCheckout}
                                   showBranchControls={isGitRepo && !draftWorkspace.make}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
-                                  envMode={envMode}
+                                  envMode={draftWorkspace.make ? "local" : envMode}
                                   {...(canOverrideServerThreadEnvMode
                                     ? {
                                         activeThreadBranchOverride: activeThreadBranch,

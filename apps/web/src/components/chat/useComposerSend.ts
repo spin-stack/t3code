@@ -142,6 +142,7 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { type SpinboxDraftWorkspace, useSendInWorkspace } from "../../spin/draftWorkspace";
+import { framed } from "../../spin/hidden";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1775,11 +1776,14 @@ export function useComposerSend(input: ComposerSendInput) {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
               scopeProjectRef(activeProject.environmentId, activeProject.id),
-              resolveBackgroundDraftWorkspaceOptions({
-                envMode: sendEnvMode,
-                branch: activeThreadBranch,
-                startFromOrigin,
-              }),
+              // Spinbox: one in no checkout its person chose has the page say the next one's too.
+              framed() && !draftThread?.workspaceExplicit
+                ? undefined
+                : resolveBackgroundDraftWorkspaceOptions({
+                    envMode: sendEnvMode,
+                    branch: activeThreadBranch,
+                    startFromOrigin,
+                  }),
             ),
           );
         } catch (error) {
