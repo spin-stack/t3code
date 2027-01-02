@@ -250,9 +250,16 @@ export const LearnsRoutes = Context.Reference<boolean>(
   { defaultValue: () => true },
 );
 
+/** Whether an environment may have an id. One that may not is not registered, nor read where it was saved. */
+export const TakesEnvironmentId = Context.Reference<(environmentId: EnvironmentId) => boolean>(
+  "@t3tools/client-runtime/connection/registry/TakesEnvironmentId",
+  { defaultValue: () => () => true },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const learnsRoutes = yield* LearnsRoutes;
+  const takesEnvironmentId = yield* TakesEnvironmentId;
   const registryScope = yield* Scope.Scope;
   const storage = yield* Persistence.ConnectionTargetStore;
   const registrations = yield* Persistence.ConnectionRegistrationStore;
@@ -266,7 +273,9 @@ export const make = Effect.gen(function* () {
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const persistedTargets = (yield* storage.list).filter(
-    (target) => learnsRoutes || !connectionRouteId(target).startsWith("learned:"),
+    (target) =>
+      takesEnvironmentId(target.environmentId) &&
+      (learnsRoutes || !connectionRouteId(target).startsWith("learned:")),
   );
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -666,10 +675,21 @@ export const make = Effect.gen(function* () {
     return { entry: rest, addressesChanged: true };
   };
 
+  const assertTaken = Effect.fn("EnvironmentRegistry.assertTaken")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if (takesEnvironmentId(environmentId)) return;
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      detail: "That address answers with an environment id that T3 Code does not make.",
+    });
+  });
+
   const assertKnownAddress = Effect.fn("EnvironmentRegistry.assertKnownAddress")(function* (
     route: ConnectionRoute,
   ) {
     const environmentId = route.target.environmentId;
+    yield* assertTaken(environmentId);
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
     if (
@@ -696,6 +716,7 @@ export const make = Effect.gen(function* () {
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
+    yield* assertTaken(environmentId);
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
     const reported = registered.target.label;
