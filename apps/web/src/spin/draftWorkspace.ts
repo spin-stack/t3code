@@ -31,6 +31,7 @@ import {
 } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject } from "../state/entities";
@@ -48,7 +49,7 @@ import {
 } from "./environments";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import { ensuredWorkspace } from "./projects";
-import { isStandIn, STAND_IN, standInRef } from "./standIn";
+import { isStandIn, type SpinboxProject, STAND_IN, standInRef } from "./standIn";
 
 /** How T3 was asked to send a message: what its own send takes after the event. */
 type HowSent = readonly [
@@ -86,6 +87,37 @@ function setAsk(draftId: DraftId, ask: Ask | undefined): void {
   if (ask) asks.set(draftId, ask);
   else asks.delete(draftId);
   appAtomRegistry.set(asksAtom, asks);
+  keepWaiting(asks);
+}
+
+/**
+ * The last message that waits for its workspace, kept by the tab: a page loaded again while the person is
+ * asked for their passkey forgets what its drafts asked for, and sends this one again.
+ */
+const WAITS = "spinbox-waits";
+interface Waited {
+  readonly draftId: DraftId;
+  readonly workspaceId?: string | undefined;
+}
+function keepWaiting(asks: ReadonlyMap<DraftId, Ask>): void {
+  const waiting = [...asks].findLast(([, ask]) => ask.wait?.step === "asked");
+  if (!waiting) return sessionStorage.removeItem(WAITS);
+  const [draftId, { workspaceId }] = waiting;
+  sessionStorage.setItem(WAITS, JSON.stringify({ draftId, workspaceId } satisfies Waited));
+}
+/** What a page of this tab left waiting: not what waits in this one. */
+function leftWaiting(): Waited | undefined {
+  const kept = sessionStorage.getItem(WAITS);
+  const left = kept === null ? undefined : (JSON.parse(kept) as Waited);
+  return left && !askOf(left.draftId)?.wait ? left : undefined;
+}
+
+/** The draft whose message a page of this tab left waiting, where it can still be sent in one of projects. */
+export function draftLeftWaiting(projects: ReadonlyArray<SpinboxProject>): DraftId | undefined {
+  const draftId = leftWaiting()?.draftId;
+  const draft = draftId && useComposerDraftStore.getState().getDraftSession(draftId);
+  if (!draft || draft.promotedTo || !isStandIn(draft.environmentId)) return undefined;
+  return projects.some((p) => p.id === draft.projectId) ? draftId : undefined;
 }
 
 /**
@@ -105,12 +137,23 @@ export function opensAgain(
 
 /**
  * useSendInWorkspace has T3 send the message of the draft on screen once its workspace is there: by send,
- * and by one view alone.
+ * and by one view alone. One that a page of this tab left waiting asks for its workspace again, by make.
  */
 export function useSendInWorkspace(
   draftId: DraftId | null,
   send: (event: undefined, ...how: HowSent) => Promise<void>,
+  make: SpinboxDraftWorkspace["make"],
 ): void {
+  const asks = make !== undefined;
+  const ask = useStableCallback(() => make?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks for what the person asked of the page this one was loaded over
+  useEffect(() => {
+    if (draftId === null || !asks) return;
+    const left = leftWaiting();
+    if (left?.draftId !== draftId) return;
+    setAsk(draftId, { workspaceId: left.workspaceId });
+    ask();
+  }, [draftId, asks, ask]);
   const moved = useAsk(draftId)?.wait?.step === "moved";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends what the person sent before, from whichever view shows its draft as its workspace is ready
   useEffect(() => {
