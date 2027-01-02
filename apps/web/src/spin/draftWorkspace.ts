@@ -319,6 +319,14 @@ export function useSpinboxDraftWorkspace(
     router.state.matches.some(
       (match) => (match.params as { draftId?: string }).draftId === draftId,
     );
+  // To a person elsewhere, this alone says that their message was not sent: it stays.
+  const untilOpened = {
+    timeout: 0,
+    actionProps: {
+      children: m(msg("Open draft")),
+      onClick: () => void router.navigate({ to: "/draft/$draftId", params: { draftId } }),
+    },
+  };
   const move = async (wait: NonNullable<Ask["wait"]>, before: string | undefined) => {
     const workspaceId = before ?? ensuredWorkspace(await window.spinboxEnsure?.(projectId));
     setAsk(draftId, { workspaceId, wait });
@@ -359,10 +367,7 @@ export function useSpinboxDraftWorkspace(
         type: "info",
         title: m(msg("The thread's workspace is ready")),
         description: m(msg("You left before your message was sent. Open the draft to send it.")),
-        actionProps: {
-          children: m(msg("Open draft")),
-          onClick: () => void router.navigate({ to: "/draft/$draftId", params: { draftId } }),
-        },
+        ...untilOpened,
       }),
     );
   };
@@ -394,6 +399,7 @@ export function useSpinboxDraftWorkspace(
           type: "error",
           title: m(msg("Message not sent")),
           description: why(error),
+          ...(onScreen() ? {} : untilOpened),
         }),
       );
     });
