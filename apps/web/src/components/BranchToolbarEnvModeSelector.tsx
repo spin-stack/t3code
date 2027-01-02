@@ -25,8 +25,10 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { OpensList } from "~/spin/DraftProject";
+import type { OwnCheckout } from "~/spin/draftWorkspace";
 
 const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
+const OWN_CHECKOUT_SELECT_VALUE = "own-checkout";
 
 interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
@@ -37,6 +39,8 @@ interface BranchToolbarEnvModeSelectorProps {
   previousWorktreeLabel?: string | null;
   previousWorktreeBranch?: string | null;
   onUsePreviousWorktree?: () => void;
+  /** Spinbox: the page says the checkout as the draft is sent (spin/draftWorkspace). */
+  ownCheckout?: OwnCheckout | undefined;
 }
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
@@ -48,6 +52,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   previousWorktreeLabel,
   previousWorktreeBranch = null,
   onUsePreviousWorktree,
+  ownCheckout,
 }: BranchToolbarEnvModeSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -57,7 +62,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
     "composer.workspace",
   );
   const showPreviousWorktree = Boolean(previousWorktreeLabel && onUsePreviousWorktree);
+  const isOwn = ownCheckout?.chosen === true;
   const envModeItems = [
+    ...(ownCheckout ? [{ value: OWN_CHECKOUT_SELECT_VALUE, label: gt`Own checkout` }] : []),
     {
       value: "local",
       label: resolveCurrentWorkspaceLabel(activeWorktreePath, m),
@@ -116,8 +123,12 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   return (
     <Select
       modal={false}
-      value={effectiveEnvMode}
+      value={isOwn ? OWN_CHECKOUT_SELECT_VALUE : effectiveEnvMode}
       onValueChange={(value: string | null) => {
+        if (value === OWN_CHECKOUT_SELECT_VALUE) {
+          ownCheckout?.choose();
+          return;
+        }
         if (value === PREVIOUS_WORKTREE_SELECT_VALUE) {
           onUsePreviousWorktree?.();
           return;
@@ -139,9 +150,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         }
         label={
           <>
-            {effectiveEnvMode === "worktree"
-              ? resolveEnvModeLabel("worktree", m)
-              : resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+            {isOwn
+              ? gt`The workspace's checkout, or a worktree where another chat works in it`
+              : effectiveEnvMode === "worktree"
+                ? resolveEnvModeLabel("worktree", m)
+                : resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
@@ -167,6 +180,14 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <SelectGroupLabel>
             <T>Workspace</T>
           </SelectGroupLabel>
+          {ownCheckout ? (
+            <SelectItem value={OWN_CHECKOUT_SELECT_VALUE}>
+              <span className="inline-flex items-center gap-1.5">
+                <FolderIcon className="size-3" />
+                <T>Own checkout</T>
+              </span>
+            </SelectItem>
+          ) : null}
           <SelectItem value="local">
             <span className="inline-flex items-center gap-1.5">
               {activeWorktreePath ? (

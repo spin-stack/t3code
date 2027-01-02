@@ -284,10 +284,12 @@ it("a message to a workspace its person may only read is not sent, and they are 
 });
 
 // What a thread already open meets too.
-describe("in a workspace that is chosen", () => {
+describe("in a checkout that is chosen", () => {
   const openChosen = async (name: string) => {
     const app = await openNewThread(name);
     await chooseRunning();
+    await page.getByRole("combobox", { name: "Workspace", exact: true }).click();
+    await page.getByRole("option", { name: "Current checkout" }).click();
     return app;
   };
 
