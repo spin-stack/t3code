@@ -24,6 +24,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { OpensList } from "~/spin/DraftProject";
 
 const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 
@@ -155,6 +156,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         <ComposerContextLabel>
           <SelectValue />
         </ComposerContextLabel>
+        <OpensList />
       </SharedTooltipTrigger>
       <SelectPopup
         alignItemWithTrigger={false}

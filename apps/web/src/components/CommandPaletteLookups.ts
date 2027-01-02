@@ -18,6 +18,7 @@ import { environmentPresentations } from "../state/presentation";
 import { projectIconFallbacksByKeyAtom } from "../state/projects";
 import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { useSpinboxProjectGroups } from "../spin/projects";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { orderItemsByPreferredIds } from "./Sidebar.logic";
 
@@ -144,5 +145,5 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
     },
     resolve,
   );
-  return sortLogicalProjectsByRanks(unsortedProjectGroups, ranks);
+  return useSpinboxProjectGroups(sortLogicalProjectsByRanks(unsortedProjectGroups, ranks));
 }

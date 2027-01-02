@@ -28,10 +28,16 @@ import {
 } from "../../../../packages/client-runtime/testkit/story/Runner";
 import * as Story from "../../../../packages/client-runtime/testkit/story/Story";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { connectNow, createSpinboxOpener, hasUnsentWords, pairingAnswer } from "./environments";
+import {
+  connectAgain,
+  connectNow,
+  createSpinboxOpener,
+  hasUnsentWords,
+  pairingAnswer,
+} from "./environments";
 import { carriesSocketHeaders } from "./socketHeaders";
 
-const { Auth, Client, Connection } = Story;
+const { Auth, Client, Connection, Host } = Story;
 
 type Landing = Parameters<ReturnType<typeof createSpinboxOpener>>[1];
 const CHAT: Landing = { to: "chat", threadId: "t1" };
@@ -223,6 +229,26 @@ const addressesSaved = (state: ClientStoryState) =>
     ),
   );
 
+/** Counts what the client asks of the workspace's server from here on, attempt by attempt. */
+const counted = () => {
+  let asked = () => 0;
+  let before = 0;
+  const count = () => asked() - before;
+  return {
+    count,
+    from: Story.do("count its attempts", (state) => {
+      asked = () =>
+        state
+          .host(workspace)
+          .httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
+      before = asked();
+    }),
+    is: (times: number) => page(`it tried ${times} times`, () => expect(count()).toBe(times)),
+    isOver: (times: number) =>
+      page(`it tried more than ${times} times`, () => expect(count()).toBeGreaterThan(times)),
+  };
+};
+
 /** Five minutes, in which a client that cannot reach its server tries again and again. */
 const fiveMinutes = Array.from({ length: 300 }, () => Story.advance("1 second"));
 
@@ -330,27 +356,6 @@ describe("opening a workspace whose connection waits to try again", () => {
     );
   });
 
-  /** Counts what the client asks of the workspace's server from here on, attempt by attempt. */
-  const counted = () => {
-    let asked = () => 0;
-    let before = 0;
-    return {
-      from: Story.do("count its attempts", (state) => {
-        asked = () =>
-          state
-            .host(workspace)
-            .httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
-        before = asked();
-      }),
-      is: (times: number) =>
-        page(`it tried ${times} times`, () => expect(asked() - before).toBe(times)),
-      isOver: (times: number) =>
-        page(`it tried more than ${times} times`, () =>
-          expect(asked() - before).toBeGreaterThan(times),
-        ),
-    };
-  };
-
   // Its requests are given up after 10 seconds, and nothing answered them until then.
   it.effect("leaves an attempt under way to end, and tries again at once if it is given up", () => {
     const window = framedBy();
@@ -420,6 +425,224 @@ describe("opening a workspace whose connection waits to try again", () => {
       Story.advance("5 seconds"),
       Story.settle(),
       tried.isOver(2),
+    );
+  });
+});
+
+// The page carries the connection over a session it has to the workspace. As that ends the connection
+// is lost with it, which may be seconds after the last loss, and the client's own waits grow with each.
+describe("a workspace on screen whose session the page lost", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // What the story's clock has moved by, which is not the one connectAgain reads.
+  let passed = 0;
+  const now = Date.now;
+  const second = [
+    Story.advance("1 second"),
+    Story.do("a second", () => {
+      passed += 1_000;
+    }),
+  ];
+  const seconds = (n: number) => Array.from({ length: n }, () => second).flat();
+
+  /** The workspace is on screen, and the client follows it as it does then (useConnectAgain). */
+  const onScreen = ({ visibilityState = "visible", follows = true } = {}) => {
+    const window = framedBy();
+    vi.stubGlobal("document", { visibilityState });
+    vi.spyOn(Date, "now").mockImplementation(() => now() + passed);
+    const tried = counted();
+    return {
+      tried,
+      shown: [
+        ...paired,
+        Story.do("it comes on screen", (state) =>
+          Effect.gen(function* () {
+            const catalog = createEnvironmentCatalogAtoms(yield* makeAtomRuntime(state));
+            const { atomRegistry } = state;
+            const connection = catalog.stateAtom(workspace.environmentId);
+            if (follows) {
+              connectAgain(atomRegistry, connection, "w1", () =>
+                runAtomCommand(atomRegistry, catalog.retryNow, workspace.environmentId),
+              );
+            }
+            const said = yield* Effect.promise(() =>
+              pairingAnswer(atomRegistry, connection, 1_000),
+            );
+            expect(said).toBe("taken");
+          }),
+        ),
+        tried.from,
+      ],
+      /** The page has a session to a workspace again, and says so. */
+      opened: (workspaceId = "w1", asked = () => true) =>
+        Story.do(`the page opened a session to ${workspaceId}`, () => {
+          if (!asked()) return;
+          window.dispatchEvent(new CustomEvent("spinbox:session", { detail: workspaceId }));
+        }),
+    };
+  };
+  const lost = [Host.dropSockets(workspace), Story.settle()];
+  const server = (fault: { httpNetworkError?: boolean; httpSilent?: boolean }) =>
+    Story.do(`the page carries as ${JSON.stringify(fault)}`, (state) => {
+      Object.assign(state.host(workspace).endpointBehavior(), fault);
+    });
+  const waits = [Story.settle(), Client.awaitPhase(workspace, "backoff")];
+
+  // No time passes but where the story says so.
+  it.effect("is connected again at once, three times until a connection lasts", () => {
+    const { opened, shown, tried } = onScreen();
+    return story(
+      ...shown,
+      ...[1, 2, 3].flatMap((times) => [
+        opened(),
+        ...lost,
+        tried.is(times),
+        connected("env-w1"),
+        ...seconds(29),
+      ]),
+      opened(),
+      ...lost,
+      ...waits,
+      tried.is(3),
+      ...seconds(1),
+      connected("env-w1"),
+      tried.is(4),
+      ...seconds(30),
+      ...lost,
+      tried.is(5),
+      connected("env-w1"),
+    );
+  });
+
+  // Its session ends each time the client has connected, and the page has another as the client asks.
+  it.effect.each([
+    ["the page says each", true, 1],
+    ["the page says each, some seconds apart", true, 3],
+    ["the page says none", false, 1],
+  ] as const)(
+    "is tried a few times more than the client would where none of its sessions lasts: %s",
+    ([, says, every]) => {
+      const tenMinutes = (follows: boolean, over: (tries: number) => void) => {
+        const { opened, shown, tried } = onScreen({ follows });
+        let sessions = 0;
+        const asked = () => says && tried.count() > sessions && (sessions = tried.count()) > 0;
+        return story(
+          ...shown,
+          ...Array.from({ length: 600 / every }, () => [
+            ...lost,
+            opened("w1", asked),
+            Story.settle(),
+            ...seconds(every),
+          ]).flat(),
+          Story.do("it is counted", () => over(tried.count())),
+        );
+      };
+      return Effect.gen(function* () {
+        let own = 0;
+        yield* tenMinutes(false, (tries) => (own = tries));
+        yield* tenMinutes(true, (tries) => {
+          expect(own).toBeGreaterThan(5);
+          expect(tries).toBeLessThanOrEqual(own + (says ? 3 : 1));
+        });
+      });
+    },
+  );
+
+  it.effect("is left as it is where the page opens another session beside the one it has", () => {
+    const { opened, shown, tried } = onScreen();
+    return story(
+      ...shown,
+      ...[1, 2, 3, 4].flatMap(() => [opened(), Story.settle(), ...seconds(1)]),
+      connected("env-w1"),
+      tried.is(0),
+      ...lost,
+      tried.is(1),
+    );
+  });
+
+  it.effect("is tried once for each session, and then as the client would", () => {
+    const { opened, shown, tried } = onScreen();
+    return story(
+      ...shown,
+      ...lost,
+      tried.is(1),
+      connected("env-w1"),
+      // Its server closes each connection, over the session there is.
+      ...lost,
+      tried.is(1),
+      ...seconds(1),
+      connected("env-w1"),
+      tried.is(2),
+      ...lost,
+      ...seconds(1),
+      ...waits,
+      tried.is(2),
+      opened(),
+      tried.is(3),
+      connected("env-w1"),
+    );
+  });
+
+  it.effect("is tried at once as the page has a session again, minutes from the next try", () => {
+    const { opened, shown } = onScreen();
+    return story(
+      ...shown,
+      server({ httpNetworkError: true }),
+      ...lost,
+      ...fiveMinutes,
+      server({ httpNetworkError: false }),
+      opened("w2"),
+      ...waits,
+      opened(),
+      connected("env-w1"),
+    );
+  });
+
+  it.effect("is left to the try under way as the page opens a session for it", () => {
+    const { opened, shown, tried } = onScreen();
+    return story(
+      ...shown,
+      server({ httpSilent: true }),
+      ...lost,
+      opened(),
+      ...seconds(9),
+      tried.from,
+      server({ httpSilent: false, httpNetworkError: true }),
+      ...seconds(1),
+      ...waits,
+      tried.is(0),
+    );
+  });
+
+  it.effect("is not tried where its server refused the pairing", () => {
+    const { opened, shown, tried } = onScreen();
+    return story(
+      ...shown,
+      revoked(true),
+      ...lost,
+      refused,
+      tried.from,
+      opened(),
+      Story.settle(),
+      refused,
+      tried.is(0),
+    );
+  });
+
+  it.effect("is left to the client's own tries in a hidden tab", () => {
+    const { opened, shown, tried } = onScreen({ visibilityState: "hidden" });
+    return story(
+      ...shown,
+      server({ httpNetworkError: true }),
+      ...lost,
+      tried.is(0),
+      ...fiveMinutes,
+      server({ httpNetworkError: false }),
+      opened(),
+      ...waits,
     );
   });
 });

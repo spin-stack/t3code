@@ -22,6 +22,7 @@ import { readEnvironment, readPrimaryEnvironmentId } from "./state/environments"
 import { environmentSummaries } from "./state/presentation";
 import { lastShownFirst } from "./spin/inFront";
 import { resolveThreadRouteTarget } from "./threadRoutes";
+import { spinboxProjectsAtom, standInProject } from "./spin/standIn";
 
 /** The project whose draft the home page opens. */
 export function pickHomeProject(input: {
@@ -57,12 +58,17 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   if (target?.kind !== "draft") return false;
   const primaryId = readPrimaryEnvironmentId();
-  const homeProject = pickHomeProject({
-    projects: readProjects(),
-    threads: readVisibleThreadShells(),
-    connectedEnvironmentIds: appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
-    primary: primaryId === null ? null : readEnvironment(primaryId),
-  });
+  const [spinboxProject] = appAtomRegistry.get(spinboxProjectsAtom);
+  const homeProject = spinboxProject
+    ? standInProject(spinboxProject)
+    : pickHomeProject({
+        projects: readProjects(),
+        threads: readVisibleThreadShells(),
+        connectedEnvironmentIds: appAtomRegistry.get(
+          environmentSummaries.connectedEnvironmentIdsAtom,
+        ),
+        primary: primaryId === null ? null : readEnvironment(primaryId),
+      });
   if (homeProject === null) return false;
   const project = readNewThreadProject(homeProject);
   const { getComposerDraft, getDraftSessionByLogicalProjectKey } = useComposerDraftStore.getState();

@@ -11,7 +11,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import { type ComponentProps, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -56,7 +56,12 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { useComposerMenuProps } from "./composerEventScope";
+import { ComposerControl } from "./ComposerControl";
 import { DraftProjectName } from "./DraftProjectName";
+import { ComposerProject, TITLE_PROJECT_CLASS, TitleProject } from "~/spin/DraftProject";
+import { moveDraftToNewWorkspace } from "~/spin/draftWorkspace";
+import { isStandIn } from "~/spin/standIn";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
@@ -73,12 +78,15 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  /** The picker of the project alone, for the strip under the composer. */
+  readonly inStrip?: boolean;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  inStrip = false,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -147,6 +155,17 @@ export function DraftHeroHeadline({
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
 
+  // A project of Spinbox's is in no list of T3's projects, but it has a group.
+  const iconGroup = isScratchDraft ? null : activeProjectGroup;
+  const icon = iconGroup
+    ? {
+        project: iconGroup,
+        fallbackProjects: groupIconFallbacks(iconGroup.memberProjects, iconGroup),
+      }
+    : activeProject && !isScratchDraft
+      ? { project: activeProject }
+      : null;
+
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
   // a project clears the pending request, and the draft session is compared
@@ -163,6 +182,7 @@ export function DraftHeroHeadline({
       return;
     }
     pendingScratchRef.current = null;
+    if (isStandIn(project.environmentId)) return moveDraftToNewWorkspace(draftId, project.id);
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
@@ -191,6 +211,8 @@ export function DraftHeroHeadline({
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
       resolvedProjectTitle={resolvedProjectTitle}
+      icon={icon}
+      inStrip={inStrip}
       isScratchDraft={isScratchDraft}
       showProjectEnvironments={showProjectEnvironments}
       primaryEnvironmentId={primaryEnvironmentId}
@@ -201,14 +223,11 @@ export function DraftHeroHeadline({
       onOpenAddProject={openAddProject}
     />
   ) : (
-    <button
-      type="button"
-      onClick={openAddProject}
-      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+    <button type="button" onClick={openAddProject} className={TITLE_PROJECT_CLASS}>
+      <TitleProject name={resolvedProjectTitle ?? gt`Add a project`} icon={icon} />
     </button>
   );
+  if (inStrip) return shouldShowProjectMenu ? projectSelector : null;
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
@@ -250,7 +269,9 @@ export function DraftHeroHeadline({
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       {hasResolvedProject && !isScratchDraft ? (
-        <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
+        <DraftHeroProjectHeading
+          project={<TitleProject name={resolvedProjectTitle ?? gt`Choose a project`} icon={icon} />}
+        >
           {projectSelector}
         </DraftHeroProjectHeading>
       ) : (
@@ -286,6 +307,8 @@ function DraftHeroProjectPicker({
   activeProjectRef,
   activeProjectKey,
   resolvedProjectTitle,
+  icon,
+  inStrip,
   isScratchDraft,
   showProjectEnvironments,
   primaryEnvironmentId,
@@ -299,6 +322,8 @@ function DraftHeroProjectPicker({
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
   readonly resolvedProjectTitle: string | null;
+  readonly icon: ComponentProps<typeof TitleProject>["icon"];
+  readonly inStrip: boolean;
   readonly isScratchDraft: boolean;
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
@@ -312,6 +337,7 @@ function DraftHeroProjectPicker({
   const triggerLabel = isScratchDraft
     ? gt`No project`
     : (resolvedProjectTitle ?? gt`Choose a project`);
+  const composerMenuProps = useComposerMenuProps();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
   const hasPopupContent = pickerOpen || popupMounted;
@@ -338,7 +364,13 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
+    ? [
+        ...menuEntries.map(({ group }) => group.projectKey),
+        // Spinbox: the list has every project of the person's, and its page makes another.
+        ...(pickableGroups.some((group) => isStandIn(group.environmentId))
+          ? []
+          : [ADD_PROJECT_VALUE]),
+      ]
     : activeProjectKey.length > 0
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;
@@ -423,15 +455,22 @@ function DraftHeroProjectPicker({
         <TooltipTrigger
           render={
             <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
               // A combobox is named only by attributes, never by the project name inside it.
-              aria-label={triggerLabel}
-              data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full align-baseline"
+              aria-label={gt`Project: ${{ project: triggerLabel }}, change`}
+              {...(inStrip
+                ? {
+                    render: <ComposerControl size="xs" className="min-w-0 shrink" />,
+                    "data-composer-context-control": "",
+                  }
+                : { className: TITLE_PROJECT_CLASS, "data-draft-project-trigger": "" })}
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          {inStrip ? (
+            <ComposerProject name={triggerLabel} icon={icon} />
+          ) : (
+            <TitleProject name={triggerLabel} icon={icon} />
+          )}
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>
@@ -440,8 +479,9 @@ function DraftHeroProjectPicker({
         ) : null}
       </Tooltip>
       <ComboboxPopup
-        align="center"
+        align={inStrip ? "start" : "center"}
         className="w-72 overflow-hidden"
+        {...(inStrip ? composerMenuProps : {})}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput

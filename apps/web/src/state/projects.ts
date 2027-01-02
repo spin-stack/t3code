@@ -22,11 +22,15 @@ import * as Atom from "effect/reactivity/Atom";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 import { withSpinboxTitles } from "../spin/names";
+import { withStandIn } from "../spin/standIn";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  // Spinbox: a workspace's project is titled as Spinbox names it (spin/names).
-  snapshotAtom: withSpinboxTitles(environmentSnapshotAtom, environmentCatalog.catalogValueAtom),
+  // Spinbox: a workspace's project is titled as Spinbox names it (spin/names), and one with no
+  // workspace yet is the stand-in's (spin/standIn).
+  snapshotAtom: withStandIn(
+    withSpinboxTitles(environmentSnapshotAtom, environmentCatalog.catalogValueAtom),
+  ),
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
