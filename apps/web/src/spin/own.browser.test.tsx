@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -41,6 +42,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providersByEnvironmentIgnoringCheckedAtAtom } from "~/state/server";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
@@ -325,4 +327,26 @@ it("framed, a chat its server says moved to another workspace stays on screen", 
   });
   await expect.element(page.getByText(`This thread continues on ${ENVIRONMENT_ID}`)).toBeVisible();
   expect(app.router.state.location.pathname).toBe(`/${OTHER}/${theirs.id}`);
+});
+
+it("framed, a clone that another workspace runs says whose it is", async () => {
+  const clone = {
+    projectId: "own-clone",
+    remoteUrl: "https://github.com/spin-stack/ledger",
+    destinationPath: "/workspace/ledger",
+    repository: null,
+    phase: "running",
+    stage: "receiving",
+    percent: 40,
+    detail: null,
+    error: null,
+    startedAt: "2026-03-17T19:12:28.000Z",
+    endedAt: null,
+    sequence: 1,
+  };
+  using _clones = answerRpc(WS_METHODS.subscribeProjectClones, (_input, environmentId) =>
+    Stream.concat(Stream.make(environmentId === OTHER ? [clone] : []), Stream.never),
+  );
+  await using _app = await openApp(ENVIRONMENT_ID, [threadWithHistory("own-clones", 1)]);
+  await expect.element(page.getByText(`Cloning ${OTHER} · ledger`)).toBeVisible();
 });
