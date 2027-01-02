@@ -3,6 +3,7 @@
 // id with the draft and as the last project used, as it does any. What is read by id answers for it: the project
 // here, the models in standInEnvironment. Sending has Spinbox give a workspace (draftWorkspace).
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -10,6 +11,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
@@ -115,3 +117,22 @@ export function withStandIn(
   return (environmentId) =>
     isStandIn(environmentId) ? standInSnapshotAtom : snapshotAtom(environmentId);
 }
+
+const NO_SESSION = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
+  Atom.withLabel("spinbox-stand-in-session"),
+);
+
+/** sessions, with none for the stand-in: a file or a name written there is asked of no server. */
+export const withoutStandIn = <
+  S extends {
+    readonly sessionStateAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
+  },
+>(
+  sessions: S,
+): S => ({
+  ...sessions,
+  sessionStateAtom: (environmentId: EnvironmentId) =>
+    isStandIn(environmentId) ? NO_SESSION : sessions.sessionStateAtom(environmentId),
+});
