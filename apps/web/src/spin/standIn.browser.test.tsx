@@ -199,11 +199,13 @@ async function openAgents({
   projects,
   ensure = async () => {},
   has = "none",
+  width = 1280,
 }: {
   /** Undefined while the page has told none yet. */
   readonly projects: ReadonlyArray<SpinboxProject> | undefined;
   readonly ensure?: (projectId: string) => Promise<ReturnType<typeof workspace> | void>;
   readonly has?: "none" | "ledger open";
+  readonly width?: number;
 }) {
   const stack = new AsyncDisposableStack();
   const drafts = useComposerDraftStore.getState();
@@ -306,7 +308,7 @@ async function openAgents({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1280, 800);
+  await page.viewport(width, 800);
   const router = getRouter(
     createMemoryHistory({
       initialEntries: [has === "ledger open" ? `/${ENVIRONMENT_ID}/${thread.id}` : "/"],
@@ -314,7 +316,7 @@ async function openAgents({
   );
   await router.load();
   const container = document.createElement("div");
-  container.style.cssText = "height: 800px; width: 1280px;";
+  container.style.cssText = `height: 800px; width: ${width}px;`;
   stack.use(await render(<AppRoot router={router} />, { container, router: false }));
   return {
     router,
@@ -358,7 +360,13 @@ async function staysSaid(says: string, settles: () => void) {
 const composer = () => page.getByTestId("composer-editor");
 const place = () => page.getByRole("combobox", { name: "Run on" });
 /** The project the chat on screen is of, which opens the list of them. */
-const heading = (project: string) => page.getByRole("combobox", { name: project, exact: true });
+const heading = (project: string) =>
+  page.getByRole("heading").getByRole("combobox", { name: `Project: ${project}, change` });
+const project = () => page.getByRole("heading").getByRole("combobox");
+/** What the line under the composer has, in its order: each control by its name for a screen reader. */
+const strip = () => document.querySelector<HTMLElement>('[data-slot="composer-context-strip"]');
+const under = () =>
+  [...(strip()?.querySelectorAll("button") ?? [])].map((control) => control.ariaLabel);
 /** What New chat, over the list, does. */
 const newChat = () => page.getByRole("button", { name: "New thread", exact: true }).click();
 /** What the list on screen offers, without the letters that stand for a project's icon. */
@@ -983,6 +991,81 @@ it("a new chat goes to any of the person's projects from the list under its name
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.ensured.mock.calls).toEqual([["p-payments", true]]);
+});
+
+it("a new chat's project is a button in its title, with the project's icon and an arrow, wherever it runs", async () => {
+  await using _ = await openAgents({
+    has: "ledger open",
+    projects: [PAYMENTS, { id: "p-second", name: "Web" }],
+  });
+  await newChat();
+  await expect.element(project()).toBeVisible();
+  const looks = () => {
+    const button = project().element();
+    const { borderTopWidth, borderTopColor, fontSize } = getComputedStyle(button);
+    const title = button.closest("h1")?.firstElementChild;
+    return {
+      name: button.ariaLabel,
+      bordered: borderTopWidth !== "0px" && !/^transparent|[,/] ?0\)$/.test(borderTopColor),
+      arrow: button.querySelector("svg.lucide-chevron-down") !== null,
+      icon: button.firstElementChild?.ariaHidden === "true",
+      asLargeAsTheTitle: title != null && fontSize === getComputedStyle(title).fontSize,
+    };
+  };
+  const control = {
+    name: "Project: payments, change",
+    bordered: true,
+    arrow: true,
+    icon: true,
+    asLargeAsTheTitle: true,
+  };
+  await expect.poll(looks).toEqual(control);
+  await shot("title");
+  await place().click();
+  await page.getByRole("option", { name: "ledger" }).click();
+  await expect.element(place()).toHaveTextContent("ledger");
+  await expect.poll(looks).toEqual(control);
+  await shot("title-in-a-workspace");
+});
+
+it("where a new chat runs reads in one line under it, and its project changes there too", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [
+      { ...PAYMENTS, runtimeMode: "auto" },
+      { id: "p-second", name: "Web", runtimeMode: "auto" },
+    ],
+  });
+  await newChat();
+  await expect
+    .poll(under)
+    .toEqual(["Project: payments, change", "Run on", "Permissions: Auto"]);
+  await app.write("Say what this repository is about");
+  await page.elementLocator(strip()!).getByRole("combobox", { name: /^Project: / }).click();
+  await expect.poll(rows).toEqual(["payments", "Web"]);
+  await page.getByRole("option", { name: "Web" }).click();
+  await expect.poll(under).toEqual(["Project: Web, change", "Run on", "Permissions: Auto"]);
+  await expect.element(heading("Web")).toBeVisible();
+  await expect.element(composer()).toHaveTextContent("Say what this repository is about");
+
+  await composer().click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  // The chat has begun: its project is no longer a thing to choose.
+  await expect.poll(under).not.toContain("Project: Web, change");
+});
+
+it("a long project name stays in the title and in the line under the composer on a phone", async () => {
+  const name = "a-project-whose-name-is-much-longer-than-a-phone-is-wide-and-then-some";
+  await using _ = await openAgents({ projects: [{ id: "p-long", name }], width: 390 });
+  await expect.element(project()).toBeVisible();
+  await expect.poll(under).toEqual([`Project: ${name}, change`, "Run on"]);
+  for (const control of [project().element(), ...(strip()?.querySelectorAll("button") ?? [])]) {
+    const { left, right } = control.getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(390);
+  }
+  await shot("long-name-390");
 });
 
 it("New thread in... has each project once, and begins its chat in a new workspace", async () => {
