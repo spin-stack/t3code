@@ -1,10 +1,18 @@
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import manifest from "../../../server/src/provider/model-manifest.json" with { type: "json" };
-import { readSpinboxProjects, spinboxProjectsAtom, STAND_IN, withStandIn } from "./standIn";
+import {
+  readSpinboxProjects,
+  spinboxProjectsAtom,
+  STAND_IN,
+  withoutStandIn,
+  withStandIn,
+} from "./standIn";
 import { withStandInProviders } from "./standInEnvironment";
 
 // The projects are another origin's word: a whole entry is taken, one that is not is dropped.
@@ -100,5 +108,18 @@ describe("what is read of the stand-in by its id", () => {
     expect(provider?.models.filter((m) => m.isDefault).map((m) => m.slug)).toEqual([
       starting?.model,
     ]);
+  });
+});
+
+describe("the session of a chat with no workspace yet", () => {
+  it("is none, whatever is connected, and a workspace's is its own", () => {
+    const granted = Atom.make(AsyncResult.success({} as AuthSessionState));
+    const { sessionStateAtom } = withoutStandIn({
+      sessionStateAtom: (_environmentId: EnvironmentId) => granted,
+    });
+    const registry = AtomRegistry.make();
+    expect(AsyncResult.isInitial(registry.get(sessionStateAtom(STAND_IN)))).toBe(true);
+    expect(sessionStateAtom(EnvironmentId.make("e1"))).toBe(granted);
+    registry.dispose();
   });
 });
