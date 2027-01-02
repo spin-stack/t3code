@@ -682,6 +682,44 @@ it("a message whose person is elsewhere as its workspace is ready is kept, and s
   expect(app.ensured).toHaveBeenCalledTimes(1);
 });
 
+it("a message that waits as the page is loaded again is sent by itself", async () => {
+  const asks = Promise.withResolvers<void>();
+  await using app = await openAgents({
+    projects: [
+      { id: "p-first", name: "Web" },
+      { id: "p-twentysecond", name: "Api" },
+    ],
+    ensure: vi.fn<() => Promise<void>>().mockReturnValueOnce(asks.promise).mockResolvedValue(),
+  });
+  await heading("Web").click();
+  await page.getByRole("option", { name: "Api" }).click();
+  await expect.element(heading("Api")).toBeVisible();
+  const words = "Say what this repository is about";
+  await app.write(words);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/^Starting your workspace/)).toBeVisible();
+
+  // The page goes as the person is asked for their passkey. What its tab keeps is what the next one finds.
+  const kept = { ...sessionStorage };
+  asks.reject(new Error("The page was loaded again."));
+  await expect.element(composer()).toHaveTextContent(words);
+  for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value as string);
+  await app.router.navigate({ to: "/" });
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input.initialMessage?.text).toBe(words);
+  expect(app.ensured.mock.calls).toEqual([
+    ["p-twentysecond", true],
+    ["p-twentysecond", true],
+  ]);
+
+  // Sent, it waits for nothing: the next page begins a chat of its own.
+  await app.router.navigate({ to: "/" });
+  await expect.element(heading("Web")).toBeVisible();
+  await expect.element(composer()).not.toHaveTextContent(words);
+  expect(app.ensured).toHaveBeenCalledTimes(2);
+});
+
 it("a person who is elsewhere as the workspace is refused is told until they open the draft", async () => {
   const makes = Promise.withResolvers<void>();
   await using app = await openAgents({
