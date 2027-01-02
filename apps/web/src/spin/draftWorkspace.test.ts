@@ -1,9 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { opensAgain, placesOf } from "./draftWorkspace";
+import { opensAgain, placesOf, threadBase } from "./draftWorkspace";
 import { type SpinboxEnvironment, spinboxProjectAt } from "./environments";
 import { STAND_IN } from "./standIn";
 
@@ -87,5 +87,52 @@ describe("the workspace a draft asked for before", () => {
     ["it failed", "w2", "p1", [{ ...made, state: "failed" as const }]],
   ])("is not where %s", (_, workspaceId, projectId, told) => {
     expect(opensAgain(workspaceId, projectId, told)).toBe(undefined);
+  });
+});
+
+describe("what a new thread starts from", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answers = (ask: unknown) => vi.stubGlobal("window", { spinboxThreadBase: ask });
+
+  it("is the base the page answers, with what its person is told of it", async () => {
+    const ask = vi.fn(async (_: string) => ({ base: "origin/main", amiss: "main is old" }));
+    answers(ask);
+    await expect(threadBase("w1")).resolves.toEqual({ base: "origin/main", amiss: "main is old" });
+    expect(ask.mock.calls).toEqual([["w1"]]);
+  });
+
+  it.each([
+    ["the page answers none", async () => ({ base: "", amiss: "" }), null],
+    ["the answer says neither", async () => ({ base: 7 }), null],
+    ["there is no answer", async () => undefined, null],
+    ["the page does not ask", undefined, null],
+    [
+      "the page refuses",
+      () => Promise.reject(new Error("no such workspace")),
+      "It works in the workspace's own checkout: no such workspace.",
+    ],
+  ])("is the workspace's checkout where %s", async (_, ask, amiss) => {
+    answers(ask);
+    await expect(threadBase("w1")).resolves.toEqual({ base: null, amiss });
+  });
+
+  // As a page does that was opened before this client's release.
+  it("is the workspace's checkout where the page never answers, once Spinbox would have", async () => {
+    vi.useFakeTimers();
+    try {
+      answers(() => new Promise(() => {}));
+      const settled = vi.fn();
+      const based = threadBase("w1");
+      void based.then(settled);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(based).resolves.toEqual({
+        base: null,
+        amiss: "It works in the workspace's own checkout: Spinbox did not answer.",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
