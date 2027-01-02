@@ -18,6 +18,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import { framed } from "../spin/hidden";
+import { isServerId } from "../spin/serverId";
 import { carriesSocketHeaders } from "../spin/socketHeaders";
 import * as ConnectionPlatform from "./platform";
 
@@ -67,6 +68,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       directDpopWebSocketHeaders: carriesSocketHeaders,
       learnsRoutes: !framed(),
+      takesEnvironmentId: framed() ? isServerId : () => true,
       pingInterval: "10 seconds",
     }),
   ),

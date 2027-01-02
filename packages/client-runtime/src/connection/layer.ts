@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -183,6 +184,8 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
     readonly routeOrder?: ConnectionDriver.RouteOrder;
     /** False where only a pairing gives an environment an address (EnvironmentRegistry.LearnsRoutes). */
     readonly learnsRoutes?: boolean;
+    /** Which ids an environment may have: any, unless given (EnvironmentRegistry.TakesEnvironmentId). */
+    readonly takesEnvironmentId?: (environmentId: EnvironmentId) => boolean;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -198,6 +201,12 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerRegistry = EnvironmentRegistry.layer.pipe(
     Layer.provide(layerDriver),
     Layer.provide(Layer.succeed(EnvironmentRegistry.LearnsRoutes, options.learnsRoutes ?? true)),
+    Layer.provide(
+      Layer.succeed(
+        EnvironmentRegistry.TakesEnvironmentId,
+        options.takesEnvironmentId ?? (() => true),
+      ),
+    ),
   );
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerDiscovery = Layer.effect(
