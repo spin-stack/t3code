@@ -28,13 +28,19 @@ import {
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { framed } from "../spin/hidden";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
 
 export function ProjectCloneToastCoordinator() {
   const environments = useEnvironmentIdentities();
-  return environments.map(({ environmentId }) => (
-    <EnvironmentCloneToasts key={environmentId} environmentId={environmentId} />
+  // Spinbox: a toast names the workspace, as the page does, before the clone that its server names.
+  return environments.map(({ environmentId, label }) => (
+    <EnvironmentCloneToasts
+      key={environmentId}
+      environmentId={environmentId}
+      workspace={framed() ? label : undefined}
+    />
   ));
 }
 
@@ -68,7 +74,13 @@ async function runCloneAction(
   }
 }
 
-function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentId }) {
+function EnvironmentCloneToasts({
+  environmentId,
+  workspace,
+}: {
+  environmentId: EnvironmentId;
+  workspace: string | undefined;
+}) {
   const m = useMessages();
   const locale = useLocale();
   const clones = useEnvironmentProjectClones(environmentId);
@@ -101,10 +113,11 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
     liveClones.current = seen;
     for (const clone of clones) {
       seen.add(clone.projectId);
-      const key = `${locale}:${renderKey(clone)}`;
+      const cloneName = projectCloneDisplayName(clone);
+      const name = workspace ? `${workspace} · ${cloneName}` : cloneName;
+      const key = `${locale}:${name}:${renderKey(clone)}`;
       const tracked = toasts.current.get(clone.projectId);
       const sameAttempt = tracked?.startedAt === clone.startedAt;
-      const name = projectCloneDisplayName(clone);
       const closeToast = () => {
         const current = toasts.current.get(clone.projectId);
         if (!current) return;
@@ -247,6 +260,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
     removeClonedProject,
     retryClone,
     toastHolds,
+    workspace,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes every tracked clone toast in toastManager when the coordinator unmounts
