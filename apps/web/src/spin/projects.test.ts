@@ -1,33 +1,11 @@
+import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { buildSpinboxProjectItems, ensuredWorkspace, readSpinboxProjects } from "./projects";
-
-// The projects are another origin's word: a whole entry is taken, one that is not is dropped.
-describe("the projects Spinbox tells", () => {
-  it("takes each whole entry", () => {
-    expect(
-      readSpinboxProjects([
-        { id: "p1", name: "qboot" },
-        { id: "p2", name: "web", extra: true },
-      ]),
-    ).toEqual([
-      { id: "p1", name: "qboot" },
-      { id: "p2", name: "web" },
-    ]);
-  });
-
-  it.each([
-    ["not a list", { 0: { id: "p", name: "n" } }],
-    ["no id", [{ name: "n" }]],
-    ["an empty id", [{ id: "", name: "n" }]],
-    ["no name", [{ id: "p" }]],
-    ["a name that is not text", [{ id: "p", name: 3 }]],
-    ["not an object", ["p"]],
-  ])("drops %s", (_, told) => {
-    expect(readSpinboxProjects(told)).toEqual([]);
-  });
-});
+import type { SpinboxEnvironment } from "./environments";
+import { buildSpinboxProjectItems, ensuredWorkspace, projectsWithoutWorkspace } from "./projects";
 
 describe("a new thread on a Spinbox project", () => {
   it("is a row per project, which starts that project's thread", async () => {
@@ -62,5 +40,43 @@ describe("the workspace Spinbox ensures for a project", () => {
     ["nothing", undefined],
   ])("is refused for an answer with %s", (_, told) => {
     expect(() => ensuredWorkspace(told)).toThrow(Error);
+  });
+});
+
+// A project whose workspace is saved here is in T3's own lists, with its server behind it. One whose
+// workspace is only told is in none until that one is opened, so a chat of it is written first too.
+describe("the projects with no workspace open here", () => {
+  const environmentId = EnvironmentId.make("e1");
+  const told = (projectId: string): SpinboxEnvironment => ({
+    workspaceId: `w-${projectId}`,
+    environmentId: "",
+    label: projectId,
+    state: "ready",
+    httpBaseUrl: `https://w-${projectId}.spinbox.invalid`,
+    wsBaseUrl: `wss://w-${projectId}.spinbox.invalid`,
+    dir: "/workspace",
+    projectId,
+  });
+  const profile = { _tag: "BearerConnectionProfile", httpBaseUrl: "https://w-p1.spinbox.invalid/" };
+  const catalog = {
+    isReady: true,
+    entries: new Map([
+      [environmentId, { target: { environmentId }, profile: Option.some(profile) }],
+    ]),
+  } as unknown as EnvironmentCatalogState;
+  const none = { isReady: true, entries: new Map() } as unknown as EnvironmentCatalogState;
+  const projects = [
+    { id: "p1", name: "payments" },
+    { id: "p2", name: "web" },
+  ];
+
+  it("are all of them where nothing is saved", () => {
+    expect(projectsWithoutWorkspace(projects, [told("p1")], none)).toEqual(projects);
+  });
+
+  it("are not one that a workspace saved here is of", () => {
+    expect(projectsWithoutWorkspace(projects, [told("p1"), told("p2")], catalog)).toEqual([
+      { id: "p2", name: "web" },
+    ]);
   });
 });

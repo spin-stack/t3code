@@ -1,11 +1,18 @@
 // Where this client has no workspace open, T3 Code asks for a computer to connect, and for a project
-// on it. A person of Spinbox's has workspaces instead, which the list beside opens (spin/threads).
+// on it. A person of Spinbox's has projects instead, one of which a chat begins in at once, and
+// workspaces, which the list beside opens (spin/threads).
+import { useRouter } from "@tanstack/react-router";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { BoxIcon } from "lucide-react";
+import { useEffect } from "react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { type SpinboxEnvironment, useSpinboxEnvironments } from "./environments";
+import { useProjectsWithoutWorkspace } from "./projects";
+import { standInRef } from "./standIn";
 
 const NONE = msg("No workspace of yours can open an agent.");
 const MAKE_ONE = msg("New workspace, on Spinbox's Workspaces page, makes one.");
@@ -14,11 +21,23 @@ const MAKE_ONE = msg("New workspace, on Spinbox's Workspaces page, makes one.");
 const opensAgent = (environments: ReadonlyArray<SpinboxEnvironment>) =>
   environments.filter((e) => e.state !== "failed");
 
-/** SpinboxHome is what no chat open shows: where the person's workspaces are, or how to have one. */
+/**
+ * SpinboxHome is what no chat open shows: a new one in the first of the person's projects, and without
+ * a project, where their workspaces are, or how to have one.
+ */
 export function SpinboxHome() {
   const workspaces = opensAgent(useSpinboxEnvironments());
+  const projectId = useProjectsWithoutWorkspace()[0]?.id;
+  const router = useRouter();
+  const newThread = useStableCallback(useNewThreadHandler());
   const gt = useGT();
   const m = useMessages();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a draft and goes to it, as T3's own start does, unless the person has gone elsewhere
+  useEffect(() => {
+    if (projectId === undefined || router.state.location.pathname !== "/") return;
+    void newThread(standInRef(projectId), { replace: true });
+  }, [projectId, newThread, router]);
+  if (projectId !== undefined) return null;
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -36,8 +55,8 @@ export function SpinboxHome() {
 }
 
 /**
- * spinboxAddProjectItems is "Add project" where no workspace is open. T3 Code adds one to a computer
- * it is connected to, which a workspace is once it is opened: each row opens one.
+ * spinboxAddProjectItems is "Add project" where no workspace is open and no project is listed. T3 Code
+ * adds one to a computer it is connected to, which a workspace is once it is opened: each row opens one.
  */
 export function spinboxAddProjectItems(
   environments: ReadonlyArray<SpinboxEnvironment>,

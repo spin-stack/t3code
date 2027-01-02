@@ -34,7 +34,7 @@ import { connectPairing } from "../connection/onboarding";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { forgetClientId } from "../lib/backgroundActivityReporter";
-import { useInFront } from "./inFront";
+import { front, onShown, useInFront } from "./inFront";
 import { chooseWorkspace } from "./newThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
@@ -301,6 +301,17 @@ function refusesPairing({ phase, lastFailure }: SupervisorConnectionState): bool
 }
 
 /**
+ * Whether the client waits to try an environment again, or for its own network. One switched off, or whose
+ * state is not known yet, waits for nothing, and a server that refused the pairing would again.
+ */
+function waitsToTry(state: SupervisorConnectionState): boolean {
+  const { phase } = state;
+  return (
+    (phase === "backoff" || phase === "offline" || phase === "blocked") && !refusesPairing(state)
+  );
+}
+
+/**
  * connectNow has a saved environment that is not connected try again now, by retry: its own next try
  * can be minutes away. The client's waits between tries start over too, from a second. An attempt under
  * way is left to end, as it may be the one that connects, and a server that refused the pairing is not
@@ -319,12 +330,66 @@ export async function connectNow(
       const state = Option.getOrUndefined(AsyncResult.value(result));
       // "available" is an environment switched off, and what one reads as before its state is known.
       if (!state || state.phase === "available" || state.phase === "connecting") return false;
-      waits = state.phase !== "connected" && !refusesPairing(state);
+      waits = waitsToTry(state);
       return true;
     },
     timeoutMs: 30_000,
   });
   if (waits) retry();
+}
+
+// connectAgain tries at once so many times until a connection has lasted, by the measure at which the
+// client's own waits start over (BACKOFF_RESET_AFTER_MS in client-runtime's supervisor).
+const TRIES_AT_ONCE = 3;
+const LASTS_MS = 30_000;
+
+/**
+ * connectAgain has the environment on screen try again at once, by retry, as its connection is lost and as
+ * the page says it has a session to workspaceId again ("spinbox:session"): once for each session, and
+ * TRIES_AT_ONCE times until a connection has lasted LASTS_MS. The client's own waits start over with each,
+ * and come after those. Not in a hidden tab: what the client reads counts as use of the workspace.
+ */
+export function connectAgain(
+  registry: AtomRegistry.AtomRegistry,
+  connection: Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>,
+  workspaceId: string,
+  retry: () => unknown,
+): () => void {
+  let state: SupervisorConnectionState | undefined;
+  // A session opened before this listened is one not tried over either.
+  let untried = true;
+  let left = TRIES_AT_ONCE;
+  let connectedAt = 0;
+  const tryOver = () => {
+    if (!untried || left === 0 || !state || !waitsToTry(state)) return;
+    if (document.visibilityState === "hidden") return;
+    untried = false;
+    left -= 1;
+    retry();
+  };
+  const unsubscribe = registry.subscribe(
+    connection,
+    (result) => {
+      const was = state?.phase;
+      state = Option.getOrUndefined(AsyncResult.value(result));
+      if (was === state?.phase) return;
+      if (state?.phase === "connected") connectedAt = Date.now();
+      if (was !== "connected") return;
+      if (Date.now() - connectedAt >= LASTS_MS) left = TRIES_AT_ONCE;
+      tryOver();
+    },
+    { immediate: true },
+  );
+  const opened = (event: Event) => {
+    if ((event as CustomEvent<unknown>).detail !== workspaceId) return;
+    untried = true;
+    tryOver();
+  };
+  window.addEventListener("spinbox:session", opened);
+  return () => {
+    unsubscribe();
+    window.removeEventListener("spinbox:session", opened);
+  };
 }
 
 /**
@@ -431,11 +496,16 @@ export function createSpinboxOpener(deps: {
    */
   readonly forget: (environmentId: EnvironmentId, routeId: string) => Promise<unknown>;
 }) {
-  const pair = async (environment: SpinboxEnvironment): Promise<Opened> => {
+  const pair = async (environment: SpinboxEnvironment, { to }: SpinboxLanding): Promise<Opened> => {
     if (!window.spinboxPair) throw new Error("This client is not framed by Spinbox.");
     // Before the pairing: its connection can be up before T3 answers that it is saved.
     unproven.add(environment.workspaceId);
-    const pairingUrl = await window.spinboxPair(environment.workspaceId);
+    // drawn: a message sent from a draft waits in its thread, which the page covers only to say what
+    // stopped it.
+    const ask: (workspaceId: string, drawn?: true) => Promise<string> = window.spinboxPair;
+    const pairingUrl = await (to === "here"
+      ? ask(environment.workspaceId, true)
+      : ask(environment.workspaceId));
     // Without the id the page told, which can be old, or another workspace's. T3 goes by the one the
     // server answers, and refuses one saved at another address before it spends the code. Its words
     // for that lead to a settings page Spinbox hides.
@@ -464,7 +534,7 @@ export function createSpinboxOpener(deps: {
     if (landing.to === "shown" && !landing.came && !chatAsks(wokenByChat, workspaceId)) {
       return { environmentId: saved ?? landing.environmentId, environment, paired: false };
     }
-    return pair(environment);
+    return pair(environment, landing);
   };
   const shared = (workspaceId: string, start: () => Promise<Opened>): Promise<Opened> => {
     const under = opening.get(workspaceId);
@@ -541,7 +611,7 @@ export function createSpinboxOpener(deps: {
       if (landing.to === "shown" && !joined) {
         if (unproven.has(workspaceId) || !chatAsks(repairedByChat, workspaceId)) return opened;
       }
-      const again = await shared(workspaceId, () => pair(opened.environment));
+      const again = await shared(workspaceId, () => pair(opened.environment, landing));
       if (again.environmentId === opened.environmentId) await landed.catch(() => land(again));
       else {
         landed.catch(() => {});
@@ -595,6 +665,27 @@ function useConnectNow() {
     connectNow(appAtomRegistry, environmentCatalog.stateAtom(environmentId), () =>
       retryNow(environmentId),
     );
+}
+
+/** useConnectAgain is connectAgain for the workspace whose chat, or whose settings, are on screen. */
+function useConnectAgain() {
+  const environments = useSpinboxEnvironments();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  // Another one on a redraw would have connectAgain begin anew, with all its tries.
+  const retryNow = useStableCallback(
+    useAtomCommand(environmentCatalog.retryNow, { reportFailure: false }),
+  );
+  const shown = useSyncExternalStore(onShown, front, front);
+  const workspaceId = environments.find((e) =>
+    pairedAt(catalog, e).some((route) => route.target.environmentId === shown),
+  )?.workspaceId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the page framing this client and to the connection, outside React
+  useEffect(() => {
+    if (shown === undefined || workspaceId === undefined) return;
+    return connectAgain(appAtomRegistry, environmentCatalog.stateAtom(shown), workspaceId, () =>
+      retryNow(shown),
+    );
+  }, [shown, workspaceId, retryNow]);
 }
 
 /** useOpenSpinboxEnvironment opens a Spinbox workspace at a landing (createSpinboxOpener). */
@@ -771,7 +862,8 @@ export function SpinboxForget() {
 
 /**
  * SpinboxInFront says whose chat is on screen, so that only that workspace's server is told that the
- * client is in front (inFront). It draws nothing.
+ * client is in front (inFront), and has it connected again as the page is (connectAgain). It draws
+ * nothing.
  */
 export function SpinboxInFront({ target }: { readonly target: ThreadRouteTarget | null }) {
   const drafted = useComposerDraftStore((store) =>
@@ -781,5 +873,6 @@ export function SpinboxInFront({ target }: { readonly target: ThreadRouteTarget 
   const { viaEnvironmentId } = useParams({ strict: false }) as { viaEnvironmentId?: EnvironmentId };
   const own = target?.kind === "server" ? target.threadRef.environmentId : drafted;
   useInFront(own ?? viaEnvironmentId);
+  useConnectAgain();
   return null;
 }
