@@ -68,7 +68,12 @@ export interface SpinboxEnvironment {
  */
 type SpinboxLanding =
   | { readonly to: "chat"; readonly threadId: string }
-  | { readonly to: "new" }
+  | {
+      readonly to: "new";
+      /** Whether the person still waits for it, asked as it is about to show. */
+      readonly wanted?: () => boolean;
+      readonly landed?: () => void;
+    }
   | { readonly to: "here" }
   | {
       readonly to: "shown";
@@ -715,8 +720,10 @@ export function useOpenSpinboxEnvironment() {
         });
       } else if (landing.to === "new") {
         const project = await projectAt(environmentId, environment.dir);
+        if (landing.wanted?.() === false) return;
         const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
         if (opened) chooseWorkspace(opened.draftId, "manual");
+        landing.landed?.();
       } else if (landing.to === "shown" && landing.environmentId !== environmentId) {
         const shown = router.state.matches
           .map((match) => match.params as { environmentId?: string; threadId?: string })

@@ -3,6 +3,7 @@
 // opens a chat with no server behind it yet (standIn), which sending gives a workspace.
 import { type M, msg, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import * as Atom from "effect/reactivity/Atom";
@@ -69,16 +70,25 @@ export function useProjectsWithoutWorkspace(): ReadonlyArray<SpinboxProject> {
   );
 }
 
+/** How many threads were asked for on a project: the last one asked for is the one the person waits for. */
+let asked = 0;
+
 /**
  * useStartSpinboxThread opens a new thread on a Spinbox project. Where no workspace open here is of it,
  * the thread is written first, and a draft named takes its words there. Else its workspace is ensured,
  * then opened as any workspace is, with a new chat in its checkout: theirs that runs, where they have one.
+ * That can take long, and a person who asked for another meanwhile, or went elsewhere, is left there.
  */
 export function useStartSpinboxThread() {
+  const router = useRouter();
   const open = useOpenSpinboxEnvironment();
   const without = useProjectsWithoutWorkspace();
   const newThread = useNewThreadHandler();
   return async (projectId: string, draftId: DraftId | null = null) => {
+    const mine = ++asked;
+    const shown = () => router.state.location.pathname;
+    let at = shown();
+    const wanted = () => mine === asked && shown() === at;
     if (without.some((p) => p.id === projectId)) {
       const ref = standInRef(projectId);
       const drafts = useComposerDraftStore.getState();
@@ -94,7 +104,9 @@ export function useStartSpinboxThread() {
     }
     if (!window.spinboxEnsure) throw new Error("this client is not framed by Spinbox");
     const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId));
-    await open(workspaceId, { to: "new" });
+    if (!wanted()) return;
+    // One whose saved pairing is refused lands again, over where it landed.
+    await open(workspaceId, { to: "new", wanted, landed: () => void (at = shown()) });
   };
 }
 
