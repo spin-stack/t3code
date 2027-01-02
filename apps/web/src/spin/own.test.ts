@@ -399,6 +399,8 @@ describe("a new chat asked for in a workspace where no agent is signed in", () =
 });
 
 describe("the project whose new chat the home page opens", () => {
+  const LAST = EnvironmentId.make("0b6f3c1e-5a5e-4d0e-9a3b-2f5f3c9d7e10");
+  const NEWEST = EnvironmentId.make("c41d2f7a-8e0b-4f36-b1a9-6d5e7f8091a2");
   const project = (environmentId: EnvironmentId, updatedAt: string) =>
     ({
       environmentId,
@@ -409,10 +411,11 @@ describe("the project whose new chat the home page opens", () => {
       createdAt: updatedAt,
     }) as unknown as EnvironmentProject;
 
-  /** Whose it is, with B's server saying the later date, once A's chat was on screen. */
+  /** Whose it is, with NEWEST's server saying the later date, once chats of these were on screen. */
   const opensIn = (
     page: { readonly framed: boolean },
-    connectedEnvironmentIds: readonly EnvironmentId[] = [A, B],
+    connectedEnvironmentIds: readonly EnvironmentId[] = [LAST, NEWEST],
+    shown: readonly EnvironmentId[] = [LAST],
   ) => {
     open(page, []);
     const kept = new Map<string, string>();
@@ -421,10 +424,13 @@ describe("the project whose new chat the home page opens", () => {
       setItem: (key: string, value: string) => void kept.set(key, value),
     };
     vi.stubGlobal("window", { ...window, localStorage });
-    setShown(A);
+    for (const environmentId of shown) setShown(environmentId);
     setShown(undefined);
     return pickHomeProject({
-      projects: [project(A, "2026-12-30T00:00:00.000Z"), project(B, "2099-01-01T00:00:00.000Z")],
+      projects: [
+        project(LAST, "2026-12-30T00:00:00.000Z"),
+        project(NEWEST, "2099-01-01T00:00:00.000Z"),
+      ],
       threads: [],
       connectedEnvironmentIds,
       primary: null,
@@ -432,14 +438,19 @@ describe("the project whose new chat the home page opens", () => {
   };
 
   it("framed, is of the workspace last on screen", () => {
-    expect(opensIn({ framed: true })).toBe(A);
+    expect(opensIn({ framed: true })).toBe(LAST);
+  });
+
+  it("framed, is of that one after a new chat that has no workspace yet", () => {
+    const shown = [LAST, EnvironmentId.make("no-workspace-yet")];
+    expect(opensIn({ framed: true }, undefined, shown)).toBe(LAST);
   });
 
   it("framed, is of one connected where that one is not", () => {
-    expect(opensIn({ framed: true }, [B])).toBe(B);
+    expect(opensIn({ framed: true }, [NEWEST])).toBe(NEWEST);
   });
 
   it("outside Spinbox, is the latest, as upstream's", () => {
-    expect(opensIn({ framed: false })).toBe(B);
+    expect(opensIn({ framed: false })).toBe(NEWEST);
   });
 });
