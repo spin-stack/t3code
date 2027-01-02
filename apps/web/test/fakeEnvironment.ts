@@ -54,7 +54,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 
-export const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
+export const ENVIRONMENT_ID = EnvironmentId.make("2f1b6d0e-7c4a-4e83-9b57-0a6d3c8e5f12");
 export const PROJECT_ID = ProjectId.make("project-render");
 const CODEX = ProviderInstanceId.make("codex");
 const MODEL = { instanceId: CODEX, model: "gpt-5.4" };

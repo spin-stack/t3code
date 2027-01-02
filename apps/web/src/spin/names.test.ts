@@ -4,7 +4,9 @@ import {
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import { deriveLogicalProjectKeyFromSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingDisplayNameOf } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
@@ -12,6 +14,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { promptLinkRepositoryOf } from "../components/promptLinks/copyPromptLink";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import {
   readSpinboxNames,
@@ -230,6 +233,80 @@ describe("a project's title inside Spinbox", () => {
     registry.set(snapshotAtom, { ...first, projects: registry.get(snapshotAtom)!.projects });
     expect(read()!.projects).toBe(first.projects);
     registry.dispose();
+  });
+});
+
+// A server says which repository its checkout is of, and T3 lists the checkouts of one repository as
+// one project, across servers. Inside Spinbox the page says which workspaces are of one project.
+describe("the checkouts listed as one project", () => {
+  const ledger = {
+    ...project("p1", "/workspace", "ledger"),
+    repositoryIdentity: {
+      canonicalKey: "github.com/spin-stack/ledger",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:spin-stack/ledger.git",
+      },
+      displayName: "spin-stack/ledger",
+    },
+  } as unknown as OrchestrationProjectShell;
+
+  /** The project of each environment, all of whose servers say the same repository. */
+  const listed = (told: ReadonlyArray<unknown> | undefined) => {
+    const registry = AtomRegistry.make();
+    const atom = withSpinboxTitles(
+      () => Atom.make<OrchestrationV2ShellSnapshot | null>(snapshotOf(ledger)),
+      Atom.make(
+        catalogOf(
+          [fresh, paired(fresh, "https://w1.agents.spin.example/")],
+          [known, paired(known, "https://w2.agents.spin.example/")],
+          [laptop, paired(laptop, "https://w3.agents.spin.example/")],
+        ),
+      ),
+      Atom.make(told && readSpinboxNames(told)),
+    );
+    const projects = [fresh, known, laptop].map((environmentId) => ({
+      ...registry.get(atom(environmentId))!.projects[0]!,
+      environmentId,
+    }));
+    registry.dispose();
+    return projects;
+  };
+  const groups = (told: ReadonlyArray<unknown> | undefined) =>
+    listed(told).map((p) =>
+      deriveLogicalProjectKeyFromSettings(p, {
+        sidebarProjectGroupingMode: "repository",
+        sidebarProjectGroupingOverrides: {},
+      }),
+    );
+  const other = { ...told, label: "other", httpBaseUrl: "https://w3.agents.spin.example" };
+
+  it("are those of one Spinbox project", () => {
+    const [first, second, third] = groups([
+      { ...told, projectId: "ledger" },
+      { ...calmOtter, projectId: "ledger" },
+      { ...other, projectId: "notes" },
+    ]);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  it("are a workspace's own where it is of no Spinbox project", () => {
+    expect(new Set(groups([told, calmOtter, { ...other, projectId: fresh }])).size).toBe(3);
+  });
+
+  it("are of one repository outside Spinbox", () => {
+    expect(groups(undefined)).toEqual(Array(3).fill("github.com/spin-stack/ledger"));
+  });
+
+  it("keep the repository's name, and its address in a prompt link", () => {
+    const [shown] = listed([{ ...told, projectId: "ledger" }, calmOtter, other]);
+    expect(repositoryGroupingDisplayNameOf(shown!.repositoryIdentity!)).toBe("spin-stack/ledger");
+    expect(promptLinkRepositoryOf(shown)).toMatchObject({
+      host: "github.com",
+      path: "spin-stack/ledger",
+    });
   });
 });
 

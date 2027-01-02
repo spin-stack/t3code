@@ -21,6 +21,7 @@ import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraf
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { configuredHostedAppUrl } from "~/hostedPairing";
 import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
+import { reportedRepository } from "~/spin/names";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getMessages, msg } from "gt-react";
@@ -45,7 +46,9 @@ export function promptLinkRepositoryOf(
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
   if (identity == null) return null;
-  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  const key = sourceControlClients.canonicalRepositoryKey(
+    repositoryGroupingKeyOf(reportedRepository(identity)),
+  );
   return promptLinkSourceControl.repository(`https://${key}`);
 }
 

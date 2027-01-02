@@ -10,6 +10,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { useSettingsEnvironmentId } from "../../spin/own";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
@@ -80,7 +81,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     catalogOrderedEnvironments.length === orderedEnvironments.length
       ? catalogOrderedEnvironments
       : orderedEnvironments;
-  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const localEnvironmentId = useSettingsEnvironmentId(useAtomValue(localEnvironmentIdAtom));
   const m = useMessages();
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(

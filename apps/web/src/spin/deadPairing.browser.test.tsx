@@ -308,24 +308,25 @@ it("a chat on screen has its workspace paired again when the server ends its ses
 it("an opened workspace's older pairings are forgotten there, not at another address, nor where words wait", async () => {
   await using app = await openChat("w2");
   const here = `${window.location.origin}/`;
+  const before = "31c8a6f4-5e27-4b90-8d13-7f0a2b9c6e45";
+  const beforeWithWords = "4b7d2e90-a1c5-4386-9f6e-08d3c5b7a219";
+  const beforeElsewhereToo = "5ca09f13-6b48-4d72-b2e7-91f4d8a3c06b";
   // First, so that it has been passed over once the others are gone.
-  await save("before-with-words", here);
-  await save("before", here);
-  await save("before-with-another-address", here);
-  await save("before-with-another-address", "https://elsewhere.example/");
+  await save(beforeWithWords, here);
+  await save(before, here);
+  await save(beforeElsewhereToo, here);
+  await save(beforeElsewhereToo, "https://elsewhere.example/");
   useComposerDraftStore
     .getState()
     .setPrompt(
-      scopeThreadRef(EnvironmentId.make("before-with-words"), ThreadId.make("chat")),
+      scopeThreadRef(EnvironmentId.make(beforeWithWords), ThreadId.make("chat")),
       "Make refunds idempotent",
     );
 
   app.openIt();
-  await expect.poll(() => addresses("before")).toBeUndefined();
-  await expect
-    .poll(() => addresses("before-with-another-address"))
-    .toEqual(["https://elsewhere.example/"]);
-  expect(addresses("before-with-words")).toEqual([here]);
+  await expect.poll(() => addresses(before)).toBeUndefined();
+  await expect.poll(() => addresses(beforeElsewhereToo)).toEqual(["https://elsewhere.example/"]);
+  expect(addresses(beforeWithWords)).toEqual([here]);
   expect(addresses(ENVIRONMENT_ID)).toEqual([here]);
   expect(pair).not.toHaveBeenCalled();
 });
@@ -435,7 +436,7 @@ async function openChatBesideOther(workspaceId: string) {
     ),
   );
   const app = stack.use(await openChat(workspaceId));
-  const other = EnvironmentId.make("other");
+  const other = EnvironmentId.make("6e85b1d7-0f3c-4a29-93d4-c27a6e1f5b80");
   const elsewhere = "https://other.example";
   app.tell(app.workspace, {
     ...app.workspace,
@@ -493,10 +494,9 @@ it("settings about a workspace have it told that the client is in front, over an
   router.history.back();
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
 
-  // Named no workspace, the page shows the first one connected.
   await router.navigate({ to: `/${other}/${second.id}` });
   await expect.poll(told).toEqual([other]);
-  router.history.push("/settings/providers");
+  router.history.push(`/settings/providers?environmentId=${ENVIRONMENT_ID}`);
   await expect.poll(told).toEqual([ENVIRONMENT_ID]);
   // A page about them all leaves it to the chat behind.
   router.history.push("/settings/keybindings");

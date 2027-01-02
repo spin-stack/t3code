@@ -60,6 +60,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { framed } from "../spin/hidden";
 import {
   desktopLocalConnectionId,
   readDesktopBootstrapsResult,
@@ -410,7 +411,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
 const ANALYTICS_DEVICE_ID_KEY = "t3code:analytics-device-id";
 
 // Lives as long as this browser profile's site data. Storage can be blocked, which only drops the id.
-const analyticsDevice = {
+export const analyticsDevice = {
   enabled: () => {
     const tier = getClientTelemetryTier();
     return tier !== null && tier !== "off";
@@ -424,7 +425,8 @@ const analyticsDevice = {
       window.localStorage.setItem(ANALYTICS_DEVICE_ID_KEY, created);
       return created;
     }),
-  ),
+    // Spinbox: a connection to a workspace carries no id of the device.
+  ).pipe(Effect.map(Option.filter(() => !framed()))),
 };
 
 const PRIMARY_SESSION_CHECK_TIMEOUT = Duration.seconds(3);
