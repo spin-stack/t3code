@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { framed } from "./hidden";
+import { isServerId } from "./serverId";
 
 // Every server told that the client is in front checks its agents' CLIs every few minutes and says
 // what it found, which a workspace's runner counts as use of it. Framed by Spinbox, the client is
@@ -21,8 +22,12 @@ export function inFront(environmentId: EnvironmentId): boolean {
 
 const LAST = "spinbox:last-workspace";
 
-/** Keeps which workspace's chat was last on screen, past a reload where the browser stores it. */
+/**
+ * Keeps which workspace's chat was last on screen, past a reload where the browser stores it. A new chat
+ * of a project with no workspace yet names an environment that is no server's, and keeps the one before.
+ */
 function keepLast(environmentId: EnvironmentId): void {
+  if (!isServerId(environmentId)) return;
   try {
     window.localStorage.setItem(LAST, environmentId);
   } catch {}
