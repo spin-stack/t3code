@@ -57,7 +57,7 @@ const other = vi.hoisted(() => ({
   chat: undefined as ThreadId | undefined,
   says: Promise.withResolvers<Partial<OrchestrationV2ThreadShell>>(),
 }));
-const OTHER = EnvironmentId.make("environment-other");
+const OTHER = EnvironmentId.make("9e4c7a35-1b2d-4f60-8a19-5d7e3b6c0f84");
 const REQUEST = {
   id: RuntimeRequestId.make("own-request"),
   kind: "command",
