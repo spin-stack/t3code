@@ -2,15 +2,17 @@ import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { TITLE_PROJECT_CLASS } from "~/spin/DraftProject";
 
 const PROJECT_SLOT = "\uE000";
 
 export function DraftHeroProjectHeading({
   children,
-  projectName,
+  project,
 }: {
   children: ReactNode;
-  projectName: string;
+  /** What the picker shows of the project, to measure. */
+  project: ReactNode;
 }) {
   const gt = useGT();
   // One sentence for translators; the layout places the project picker at the placeholder.
@@ -48,11 +50,11 @@ export function DraftHeroProjectHeading({
       >
         <span
           ref={inlineRef}
-          className="flex w-max items-baseline gap-2 whitespace-nowrap font-normal text-3xl tracking-tight"
+          className="flex w-max items-center gap-2 whitespace-nowrap font-normal text-3xl tracking-tight"
         >
           <span>{buildIn}</span>
-          <span>
-            <span className="font-medium">{projectName}</span>
+          <span className="flex items-center">
+            <span className={TITLE_PROJECT_CLASS}>{project}</span>
             {buildInSuffix}
           </span>
         </span>
@@ -64,7 +66,7 @@ export function DraftHeroProjectHeading({
           </span>
           <span className="hidden lg:group-data-[inline=true]/draft-hero:inline">{buildIn}</span>
         </span>
-        <span className="flex min-w-0 max-w-full items-baseline justify-center text-base tracking-normal lg:group-data-[inline=true]/draft-hero:text-3xl lg:group-data-[inline=true]/draft-hero:tracking-tight">
+        <span className="flex min-w-0 max-w-full items-center justify-center text-base tracking-normal lg:group-data-[inline=true]/draft-hero:text-3xl lg:group-data-[inline=true]/draft-hero:tracking-tight">
           <span className="min-w-0">{children}</span>
           <span className="hidden shrink-0 whitespace-pre lg:group-data-[inline=true]/draft-hero:inline [@media(max-height:28rem)]:hidden!">
             {buildInSuffix}

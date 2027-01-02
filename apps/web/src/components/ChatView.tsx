@@ -4783,6 +4783,16 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  leading={
+                                    isDraftHeroState && draftWorkspace.environments ? (
+                                      <DraftHeroHeadline
+                                        inStrip
+                                        draftId={draftId}
+                                        activeProjectRef={activeProjectRef}
+                                        activeProjectTitle={activeProject?.title ?? null}
+                                      />
+                                    ) : null
+                                  }
                                   {...(isServerThread || !runtimeModeKnown
                                     ? {}
                                     : {
