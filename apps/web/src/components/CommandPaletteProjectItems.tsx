@@ -7,6 +7,7 @@ import { Fragment } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import { isStandIn } from "../spin/standIn";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
@@ -88,6 +89,7 @@ export function buildProjectSearchItems(
         </span>
       ) : (
         <ProjectLocationDescription
+          environmentId={project.environmentId}
           location={input.locationByEnvironmentId.get(project.environmentId)}
           workspaceRoot={project.workspaceRoot}
         />
@@ -119,6 +121,7 @@ export function buildNewThreadInProjectItems(
     },
     renderDescription: (project) => (
       <ProjectLocationDescription
+        environmentId={project.environmentId}
         location={input.locationByEnvironmentId.get(project.environmentId)}
         workspaceRoot={project.workspaceRoot}
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
@@ -131,6 +134,7 @@ export function buildNewThreadInProjectItems(
 }
 
 function ProjectLocationDescription(props: {
+  readonly environmentId: EnvironmentId;
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
   readonly current?: boolean;
@@ -141,6 +145,10 @@ function ProjectLocationDescription(props: {
     label: gt({ context: "machine location" })`Remote`,
     machine: "server",
   };
+  // Spinbox: a chat of it begins in a new workspace, which is nowhere yet.
+  if (isStandIn(props.environmentId)) {
+    return props.current ? <T context="this project is the current one">Current</T> : null;
+  }
   return (
     <span className="flex min-w-0 items-center gap-1">
       {props.current ? (

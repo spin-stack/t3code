@@ -292,7 +292,7 @@ interface ComposerSendInput {
   readonly openUsageLimits: UsageLimitsPanel["open"];
   readonly clearUsageLimitsFor: UsageLimitsPanel["clearFor"];
   readonly needsLoadBalancing: boolean;
-  /** Has Spinbox pick the draft's workspace, and then the draft sent there (spin/draftWorkspace). */
+  /** Has Spinbox make the draft's workspace, and then the draft sent there (spin/draftWorkspace). */
   readonly askForWorkspace: SpinboxDraftWorkspace["make"];
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
   readonly refreshBeforeSend: DraftEnvironmentRouting["refreshBeforeSend"];

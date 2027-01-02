@@ -1,20 +1,22 @@
-// A new thread starts in the workspace Spinbox picks: the draft names it (window.spinboxEnsurePreview), and
-// sending asks for it (window.spinboxEnsure), moves the draft there, from a stand-in too (standIn), and
-// sends. Beside another thread it has a worktree of its own (window.spinboxThreadBase). A workspace chosen,
-// in the composer or by what opened it, is kept, and so is its checkout: T3's "manual" environment.
+// Where an unsent draft of a Spinbox project runs is the environment it is in: a workspace of the project's
+// that runs, or the stand-in of one not made yet (standIn), which is where every new chat begins (newThread).
+// The composer lists both, each once. Sending from the stand-in asks for the workspace (window.spinboxEnsure),
+// moves the draft there, and sends. In one that runs, T3 sends, from the checkout the composer says.
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { useRouter } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { optimisticMessageAttachments } from "../components/ChatView.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -28,6 +30,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
+import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject } from "../state/entities";
@@ -39,45 +42,13 @@ import {
   projectAt,
   savedEnvironmentId,
   type SpinboxEnvironment,
+  spinboxProjectAt,
   useOpenSpinboxEnvironment,
   useSpinboxEnvironments,
 } from "./environments";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
-import { chooseWorkspace } from "./newThread";
 import { ensuredWorkspace } from "./projects";
-import { isStandIn } from "./standIn";
-
-type Draft = Pick<
-  DraftSessionState,
-  "environmentId" | "environmentSelection" | "worktreePath" | "group" | "promotedTo"
->;
-
-/**
- * The Spinbox project whose checkout is at dir in a saved environment: undefined for a workspace of
- * no project, and for another folder of the workspace, which a new one would not have.
- */
-export function spinboxProjectAt(
-  environmentId: EnvironmentId,
-  dir: string | undefined,
-  environments: ReadonlyArray<SpinboxEnvironment>,
-  catalog: EnvironmentCatalogState,
-): string | undefined {
-  return environments.find((e) => e.dir === dir && savedEnvironmentId(catalog, e) === environmentId)
-    ?.projectId;
-}
-
-/**
- * Whether an unsent draft starts where Spinbox picks: not where the workspace it shows was chosen,
- * nor where the thread is on a worktree or in a group of that one.
- */
-export function startsWhereSpinboxPicks(draft: Draft): boolean {
-  return (
-    !draft.promotedTo &&
-    draft.environmentSelection !== "manual" &&
-    draft.worktreePath === null &&
-    draft.group === undefined
-  );
-}
+import { isStandIn, STAND_IN, standInRef } from "./standIn";
 
 /** How T3 was asked to send a message: what its own send takes after the event. */
 type HowSent = readonly [
@@ -153,59 +124,6 @@ export function useSendInWorkspace(
 
 const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * previewedWorkspace is the workspace the page answered a preview with: another origin's word.
- * null where Spinbox would make one, undefined for an answer that says neither.
- */
-export function previewedWorkspace(told: unknown): string | null | undefined {
-  if (typeof told !== "object" || told === null) return undefined;
-  const workspaceId = (told as Record<string, unknown>).workspaceId;
-  if (workspaceId === undefined) return null;
-  return typeof workspaceId === "string" && workspaceId !== "" ? workspaceId : undefined;
-}
-
-declare global {
-  interface Window {
-    spinboxThreadBase?: (workspaceId: string) => Promise<unknown>;
-  }
-}
-
-/** What a thread's own worktree starts from, null for one in the workspace's checkout, and what its
- * person is told of that, if anything. */
-interface ThreadBase {
-  readonly base: string | null;
-  readonly amiss: string | null;
-}
-
-/** Longer than Spinbox waits for the workspace, which it then answers without (30 seconds). */
-const basedWithin = 45_000;
-
-/**
- * threadBase is what the page answers of a new thread in workspaceId. A page that refuses, or never
- * answers, as one older than this client does not, costs nobody their thread: it starts in the
- * workspace's checkout, and they are told why.
- */
-export async function threadBase(workspaceId: string): Promise<ThreadBase> {
-  const ask = window.spinboxThreadBase;
-  if (!ask) return { base: null, amiss: null };
-  const word = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
-  let late: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const answer = await Promise.race([
-      ask(workspaceId),
-      new Promise((_, reject) => {
-        late = setTimeout(() => reject(new Error("Spinbox did not answer")), basedWithin);
-      }),
-    ]);
-    const told = (answer ?? {}) as Record<string, unknown>;
-    return { base: word(told.base), amiss: word(told.amiss) };
-  } catch (error) {
-    return { base: null, amiss: `It works in the workspace's own checkout: ${why(error)}.` };
-  } finally {
-    clearTimeout(late);
-  }
-}
-
 /** A message sent from a draft, in its thread while its workspace is on its way. */
 export interface SentAhead {
   readonly message: ChatMessage;
@@ -232,17 +150,78 @@ function messageOf({ prompt, images, files }: ComposerThreadDraftState): ChatMes
 }
 
 export interface SpinboxDraftWorkspace {
-  /** Has Spinbox pick the draft's workspace: the composer's choice. Undefined where Spinbox picks
-   * none: a sent thread, or a workspace of no project. */
-  readonly choose: (() => void) | undefined;
-  /** What the composer says in place of a workspace's name while Spinbox picks the draft's. */
-  readonly label: string | undefined;
-  readonly making: boolean;
-  /** Has Spinbox give the draft its workspace, moves the draft there, and has it sent
+  /** Where the draft can run: a new workspace, and each of its project's that runs. Undefined for what is
+   * not a draft of a Spinbox project. */
+  readonly environments: ReadonlyArray<EnvironmentOption> | undefined;
+  /** Has the draft run in one of those, with what is written in it. */
+  readonly choose: ((environmentId: EnvironmentId) => void) | undefined;
+  /** What the draft waits for before it can be sent, in a few words. */
+  readonly waitsFor: string | undefined;
+  /** Has Spinbox make the draft's workspace, moves the draft there, and has it sent
    * (useSendInWorkspace). Nothing, for a draft with nothing to send. */
   readonly make: ((...how: HowSent) => void) | undefined;
   /** The message that waits for that, until T3 shows it or it is in the composer alone. */
   readonly sent: SentAhead | undefined;
+}
+
+/** A place a draft can run, with its workspace: none for one not made yet. */
+type Place = EnvironmentOption & { readonly workspaceId: string | undefined };
+
+/**
+ * placesOf is where a draft of projectId can run: a new workspace, and each of the project's that runs or
+ * that the draft is in. One never opened here has no environment yet, and goes by its own id.
+ */
+export function placesOf(
+  projectId: string,
+  isIn: EnvironmentId,
+  environments: ReadonlyArray<SpinboxEnvironment>,
+  catalog: EnvironmentCatalogState,
+  newWorkspace: string,
+): ReadonlyArray<Place> {
+  const place = (environmentId: EnvironmentId, label: string, workspaceId?: string): Place => ({
+    environmentId,
+    projectId: null,
+    label,
+    isPrimary: false,
+    machine: "cloud",
+    workspaceId,
+  });
+  const theirs = environments.flatMap((e) => {
+    if (e.projectId !== projectId) return [];
+    const saved = savedEnvironmentId(catalog, e);
+    if (e.state !== "ready" && e.state !== "waking" && saved !== isIn) return [];
+    return [place(saved ?? EnvironmentId.make(e.workspaceId), e.label, e.workspaceId)];
+  });
+  return [place(STAND_IN, newWorkspace), ...theirs];
+}
+
+/** In the checkout of a workspace, and not in a worktree beside it. */
+const ROOT = {
+  environmentSelection: "manual",
+  loadBalancedEnvironmentId: null,
+  envMode: "local",
+  startFromOrigin: false,
+  branch: null,
+  worktreePath: null,
+} as const;
+
+/** Puts an unsent draft, and what is written in it, in another place. */
+function placeDraft(draftId: DraftId, projectRef: ScopedProjectRef): void {
+  const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
+  const draft = getDraftSession(draftId);
+  if (!draft) return;
+  carryFanoutSelections(draft, projectRef.environmentId);
+  setDraftThreadContext(draftId, { projectRef, ...ROOT });
+}
+/** Moves an unsent draft, with what is written in it, to a new workspace of projectId's. */
+export function moveDraftToNewWorkspace(draftId: DraftId, projectId: string): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getDraftSession(draftId);
+  if (!draft || draft.promotedTo) return;
+  const ref = standInRef(projectId);
+  carryFanoutSelections(draft, ref.environmentId);
+  store.setLogicalProjectDraftThreadId(scopedProjectKey(ref), ref, draftId, ROOT);
+  seedDraftModelSelection(draftId, ref);
 }
 
 /**
@@ -264,7 +243,7 @@ async function mayWriteIn(environmentId: EnvironmentId, m: ReturnType<typeof use
   }
 }
 
-/** useSpinboxDraftWorkspace is the workspace Spinbox picks for an unsent draft. */
+/** useSpinboxDraftWorkspace is where an unsent draft of a Spinbox project runs. */
 export function useSpinboxDraftWorkspace(
   draftId: DraftId | null,
   draft: DraftSessionState | null,
@@ -283,30 +262,10 @@ export function useSpinboxDraftWorkspace(
         ? project?.id
         : spinboxProjectAt(draft.environmentId, project?.workspaceRoot, environments, catalog)
       : undefined;
-  const starts = draft !== null && (standsIn || startsWhereSpinboxPicks(draft));
-  const [picked, setPicked] = useState<{
-    readonly projectId: string;
-    readonly workspaceId: string | null | undefined;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the page for the server's pick, and again each time it tells the workspaces, since one stopping or starting changes it
-  useEffect(() => {
-    const preview = window.spinboxEnsurePreview;
-    if (projectId === undefined || !starts || !preview) return;
-    let current = true;
-    const ask = () =>
-      void preview(projectId).then(
-        (told) => {
-          if (current) setPicked({ projectId, workspaceId: previewedWorkspace(told) });
-        },
-        () => {},
-      );
-    ask();
-    window.addEventListener("spinbox:environments", ask);
-    return () => {
-      current = false;
-      window.removeEventListener("spinbox:environments", ask);
-    };
-  }, [projectId, starts]);
+  const chosen = useRef<object | null>(null);
+  const [opening, setOpening] = useState<{ readonly of: DraftId; readonly label: string } | null>(
+    null,
+  );
   const message = asked?.wait?.message;
   const sentTo = environments.find((e) => e.workspaceId === asked?.workspaceId);
   const sent = message && {
@@ -317,9 +276,14 @@ export function useSpinboxDraftWorkspace(
         : m(msg("Starting your workspace")),
   };
   if (draftId === null || draft === null || projectId === undefined) {
-    return { choose: undefined, label: undefined, making: false, make: undefined, sent };
+    return {
+      environments: undefined,
+      choose: undefined,
+      waitsFor: undefined,
+      make: undefined,
+      sent,
+    };
   }
-  const making = asked?.wait?.step === "asked";
   const onScreen = () =>
     router.state.matches.some(
       (match) => (match.params as { draftId?: string }).draftId === draftId,
@@ -332,40 +296,24 @@ export function useSpinboxDraftWorkspace(
       onClick: () => void router.navigate({ to: "/draft/$draftId", params: { draftId } }),
     },
   };
-  const move = async (wait: NonNullable<Ask["wait"]>, before: string | undefined) => {
-    const workspaceId = before ?? ensuredWorkspace(await window.spinboxEnsure?.(projectId));
-    setAsk(draftId, { workspaceId, wait });
+  /** The checkout of a workspace's, once the workspace is open here. */
+  const checkoutOf = async (workspaceId: string): Promise<ScopedProjectRef> => {
     const opened = await open(workspaceId, { to: "here" });
     if ("error" in opened) throw new Error(opened.error);
     const { environmentId, id } = await projectAt(opened.environmentId, opened.environment.dir);
-    const { base, amiss } = await threadBase(workspaceId);
-    await mayWriteIn(environmentId, m);
-    const store = useComposerDraftStore.getState();
-    const current = store.getDraftSession(draftId);
+    return scopeProjectRef(environmentId, id);
+  };
+  const move = async (wait: NonNullable<Ask["wait"]>, before: string | undefined) => {
+    const workspaceId = before ?? ensuredWorkspace(await window.spinboxEnsure?.(projectId, true));
+    setAsk(draftId, { workspaceId, wait });
+    const ref = await checkoutOf(workspaceId);
+    await mayWriteIn(ref.environmentId, m);
+    const current = useComposerDraftStore.getState().getDraftSession(draftId);
     if (!current || current.promotedTo) return setAsk(draftId, undefined);
-    carryFanoutSelections(current, environmentId);
-    store.setDraftThreadContext(draftId, {
-      projectRef: scopeProjectRef(environmentId, id),
-      environmentSelection: "manual",
-      loadBalancedEnvironmentId: null,
-      envMode: base === null ? "local" : "worktree",
-      // Spinbox fetched it, with credentials this workspace's T3 may not have.
-      startFromOrigin: false,
-      branch: base,
-      worktreePath: null,
-    });
+    placeDraft(draftId, ref);
     // After the draft moved: the view that sends it reads its workspace's composer.
     const shown = onScreen();
     setAsk(draftId, shown ? { wait: { ...wait, step: "moved" } } : undefined);
-    if (amiss !== null) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "info",
-          title: m(msg("What this thread starts from")),
-          description: amiss,
-        }),
-      );
-    }
     if (shown) return;
     toastManager.add(
       stackedThreadToast({
@@ -385,9 +333,9 @@ export function useSpinboxDraftWorkspace(
       annotation ||
       composerDraftHasUserContent(composer) ||
       countPreparingComposerImages(draftId) > 0;
-    if (ask?.wait || !says) return;
+    if (ask?.wait || opening?.of === draftId || !says) return;
     // What the composer shows is what the thread runs on, whatever the workspace's T3 would pick.
-    if (standsIn && project && !composer?.activeProvider) {
+    if (project && !composer?.activeProvider) {
       setModelSelection(draftId, project.defaultModelSelection);
     }
     const before = opensAgain(ask?.workspaceId, projectId, environments);
@@ -409,25 +357,55 @@ export function useSpinboxDraftWorkspace(
       );
     });
   };
-  const pick = picked?.projectId === projectId ? picked.workspaceId : undefined;
-  const pickedLabel =
-    pick === null
-      ? making
-        ? m(msg("Starting a workspace"))
-        : m(msg("New workspace"))
-      : environments.find((e) => e.workspaceId === pick)?.label;
-  return {
-    choose: () => {
-      useComposerDraftStore.getState().setDraftThreadContext(draftId, {
-        branch: null,
-        worktreePath: null,
-        envMode: "local",
+  const places = placesOf(
+    projectId,
+    draft.environmentId,
+    environments,
+    catalog,
+    m(msg("New workspace")),
+  );
+  const choose = (to: EnvironmentId) => {
+    const place = places.find((p) => p.environmentId === to);
+    if (!place || askOf(draftId)?.wait) return;
+    // The last one chosen is where the draft goes, whichever opens first.
+    const mine = {};
+    chosen.current = mine;
+    setOpening(null);
+    if (place.workspaceId === undefined) return moveDraftToNewWorkspace(draftId, projectId);
+    setOpening({ of: draftId, label: place.label });
+    checkoutOf(place.workspaceId)
+      .then((ref) => {
+        const now = useComposerDraftStore.getState().getDraftSession(draftId);
+        // Another project was chosen for it meanwhile, or it was sent.
+        if (chosen.current !== mine || now?.promotedTo || now?.projectId !== draft.projectId)
+          return;
+        placeDraft(draftId, ref);
+        seedDraftModelSelection(draftId, ref);
+      })
+      .catch((error: unknown) => {
+        if (chosen.current !== mine) return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not open the workspace")),
+            description: why(error),
+          }),
+        );
+      })
+      .finally(() => {
+        if (chosen.current === mine) setOpening(null);
       });
-      chooseWorkspace(draftId, "auto");
-    },
-    label: starts ? (pickedLabel ?? m(msg("Workspace Spinbox picks"))) : undefined,
-    making,
-    make: starts ? make : undefined,
+  };
+  return {
+    environments: places,
+    choose,
+    waitsFor:
+      asked?.wait?.step === "asked"
+        ? m(msg("Starting a workspace"))
+        : opening?.of === draftId
+          ? m(msg`Opening ${{ workspace: opening.label }}`)
+          : undefined,
+    make: standsIn ? make : undefined,
     sent,
   };
 }

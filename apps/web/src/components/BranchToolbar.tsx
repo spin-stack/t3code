@@ -98,6 +98,7 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { isStandIn } from "~/spin/standIn";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
@@ -471,7 +472,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     <Fragment key={env.environmentId}>
                       {showPinnedBreak ? <MenuSeparator /> : null}
                       <MenuRadioItem
-                        data-pin-item-id={env.environmentId}
+                        data-pin-item-id={env.pinned === undefined ? undefined : env.environmentId}
                         disabled={
                           envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
@@ -483,12 +484,14 @@ const RunContextSelector = memo(function RunContextSelector({
                           <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
                             {env.label}
                           </span>
-                          <ProjectPinButton
-                            name={env.label}
-                            pinned={env.pinned === true}
-                            shortcutLabel={pinShortcutLabel}
-                            onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                          />
+                          {env.pinned === undefined ? null : (
+                            <ProjectPinButton
+                              name={env.label}
+                              pinned={env.pinned}
+                              shortcutLabel={pinShortcutLabel}
+                              onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                            />
+                          )}
                         </span>
                       </MenuRadioItem>
                     </Fragment>
@@ -824,9 +827,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments =
-    (availableEnvironments?.length ?? 0) > 1 ||
-    addTargets.length > 0 ||
-    onAutoEnvironment !== undefined;
+    (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0 || isStandIn(environmentId);
   const showEnvironmentPicker =
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =

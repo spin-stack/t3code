@@ -300,12 +300,6 @@ import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindin
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
-import {
-  buildSpinboxProjectItems,
-  useProjectsWithoutWorkspace,
-  useSpinboxProjects,
-  useStartSpinboxThread,
-} from "../spin/projects";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
@@ -1126,17 +1120,6 @@ function OpenCommandPaletteDialog(props: {
     await handleNewThread(scopeProjectRef(project.environmentId, project.id));
   };
 
-  const spinboxProjects = useSpinboxProjects();
-  const projectsWithoutWorkspace = useProjectsWithoutWorkspace();
-  const startSpinboxThread = useStartSpinboxThread();
-  const openSpinboxProject = (id: string, draftId: DraftId | null = null) =>
-    startSpinboxThread(id, draftId).catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: messages(msg("Could not open the project")),
-        description: error instanceof Error ? error.message : String(error),
-      });
-    });
   const spinboxEnvironments = useSpinboxEnvironments();
   const openSpinbox = useOpenSpinboxEnvironment();
 
@@ -1176,10 +1159,6 @@ function OpenCommandPaletteDialog(props: {
           await handleNewThread(scopeProjectRef(project.environmentId, project.id));
         },
       });
-      // Spinbox's projects, beside the ones T3 has (spin/projects).
-      projectItems.push(
-        ...buildSpinboxProjectItems(spinboxProjects, (id) => openSpinboxProject(id), messages),
-      );
       if (scratchTargetEnvironmentId === null) return projectItems;
 
       const noProjectIndex = newThreadNoProjectIndex(
@@ -1605,15 +1584,6 @@ function OpenCommandPaletteDialog(props: {
     switch (addProjectEntry.kind) {
       case "connect-environment":
         if (spinboxFramed()) {
-          // Also the choice of another project for the draft on screen, which takes its words along.
-          if (projectsWithoutWorkspace.length > 0) {
-            const items = buildSpinboxProjectItems(
-              projectsWithoutWorkspace,
-              (id) => openSpinboxProject(id, addProjectDraftId),
-              messages,
-            );
-            return [{ value: ADD_PROJECT_ENTRY_GROUP, label: gt`Projects`, items }];
-          }
           const items = spinboxAddProjectItems(
             spinboxEnvironments,
             (id) => openSpinbox(id, { to: "new" }),

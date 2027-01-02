@@ -372,7 +372,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     readonly scope: string;
   } | null>(null);
   const isEnvironmentChanging =
-    draftWorkspace?.making === true || busyEnvironmentChange?.scope === environmentChangeScope;
+    draftWorkspace?.waitsFor !== undefined ||
+    busyEnvironmentChange?.scope === environmentChangeScope;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the resolved load-balanced environment into the draft store once the async pick settles
   useEffect(() => {
@@ -471,7 +472,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
-    if (draftWorkspace?.choose) return draftWorkspace.choose();
     if (composerHasAttachments) {
       toastManager.add({
         type: "warning",
@@ -513,10 +513,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         : loadBalancing.failed
           ? gt`Auto balance unavailable`
           : gt`Auto balance`
-    : draftWorkspace?.label;
+    : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
+    if (draftWorkspace?.choose) return draftWorkspace.choose(nextEnvironmentId);
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
     const target = logicalProjectEnvironments.find(

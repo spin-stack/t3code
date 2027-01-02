@@ -3,6 +3,7 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { isStandIn } from "~/spin/standIn";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -13,7 +14,10 @@ export function ProjectEnvironmentBadge(props: {
 }) {
   const gt = useGT();
   const remoteMembers = props.group.memberProjects
-    .filter((member) => member.environmentId !== props.primaryEnvironmentId)
+    .filter(
+      (member) =>
+        member.environmentId !== props.primaryEnvironmentId && !isStandIn(member.environmentId),
+    )
     .map((member) => ({
       ...member,
       environmentLabel: member.environmentLabel ?? gt({ context: "machine location" })`Remote`,

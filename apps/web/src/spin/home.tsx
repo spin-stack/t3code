@@ -1,6 +1,6 @@
-// Where this client has no workspace open, T3 Code asks for a computer to connect, and for a project
-// on it. A person of Spinbox's has projects instead, one of which a chat begins in at once, and
-// workspaces, which the list beside opens (spin/threads).
+// Where no chat is open, a person of Spinbox's has one begun in the first of their projects, which is the
+// one Spinbox says they used last. One with no project has workspaces, which the list beside opens
+// (spin/threads), where T3 Code asks for a computer to connect, and for a project on it.
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
@@ -12,7 +12,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { type SpinboxEnvironment, useSpinboxEnvironments } from "./environments";
-import { spinboxStartingAtom, useProjectsWithoutWorkspace } from "./projects";
+import { spinboxStartingAtom, useSpinboxProjects } from "./projects";
 import { standInRef } from "./standIn";
 
 const NONE = msg("No workspace of yours can open an agent.");
@@ -28,7 +28,7 @@ const opensAgent = (environments: ReadonlyArray<SpinboxEnvironment>) =>
  */
 export function SpinboxHome() {
   const workspaces = opensAgent(useSpinboxEnvironments());
-  const projectId = useProjectsWithoutWorkspace()[0]?.id;
+  const projectId = useSpinboxProjects()[0]?.id;
   const starting = useAtomValue(spinboxStartingAtom) !== undefined;
   const router = useRouter();
   const newThread = useStableCallback(useNewThreadHandler());

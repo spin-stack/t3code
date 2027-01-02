@@ -15,11 +15,12 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { framed } from "../spin/hidden";
+import { inNewWorkspace } from "../spin/newThread";
 
 /** Where a new thread opens when the user named `project` but not a machine. */
 export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
-  // Spinbox: a new chat opens in the workspace it is asked for in.
-  if (framed()) return project;
+  // Spinbox: in a workspace of its own.
+  if (framed()) return inNewWorkspace(project);
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
   return resolveNewThreadProject({
