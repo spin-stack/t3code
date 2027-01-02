@@ -298,6 +298,9 @@ import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/u
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useSpinboxDraftWorkspace } from "../spin/draftWorkspace";
+import { SentAheadWait } from "../spin/SentAheadWait";
+import { isStandIn } from "../spin/standIn";
+import { STAND_IN_ENVIRONMENT, withStandInProviders } from "../spin/standInEnvironment";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
@@ -646,7 +649,8 @@ export default function ChatView(props: ChatViewProps) {
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
   );
-  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperateThread =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) || isStandIn(environmentId);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -685,10 +689,13 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const providersByEnvironment = withStandInProviders(useEnvironmentProvidersIgnoringCheckedAt());
   const primaryEnvironment = usePrimaryEnvironment();
   const environmentById = new Map(
-    environments.map((environment) => [environment.environmentId, environment]),
+    [...environments, STAND_IN_ENVIRONMENT].map((environment) => [
+      environment.environmentId,
+      environment,
+    ]),
   );
   const baseComposerDraftTarget: ScopedThreadRef | DraftId =
     routeKind === "server" ? routeThreadRef : props.draftId;
@@ -1971,7 +1978,9 @@ export default function ChatView(props: ChatViewProps) {
     ...(serverProjection === null ? {} : { nodes: serverWorkNodes }),
     visibleTurnItems: serverTimelineRows,
   });
-  const draftTimelineEntries = optimisticUserMessages.map(
+  // Until T3 draws the message itself, which it does once its workspace answers.
+  const sentAhead = optimisticUserMessages.length === 0 ? draftWorkspace.sent : undefined;
+  const draftTimelineEntries = (sentAhead ? [sentAhead.message] : optimisticUserMessages).map(
     (message) =>
       ({
         id: message.id,
@@ -3719,7 +3728,7 @@ export default function ChatView(props: ChatViewProps) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
-    waitsForWorkspace: draftWorkspace.make !== undefined,
+    askForWorkspace: draftWorkspace.make,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -4382,7 +4391,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
-                  footer={timelineFooter}
+                  footer={sentAhead ? <SentAheadWait {...sentAhead} /> : timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
@@ -4510,8 +4519,8 @@ export default function ChatView(props: ChatViewProps) {
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
-                          inert={queuedRunEdit.isSaving}
-                          aria-busy={queuedRunEdit.isSaving}
+                          inert={queuedRunEdit.isSaving || sentAhead !== undefined}
+                          aria-busy={queuedRunEdit.isSaving || sentAhead !== undefined}
                         >
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
@@ -4569,6 +4578,7 @@ export default function ChatView(props: ChatViewProps) {
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }
+                                promptInThread={sentAhead !== undefined}
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
@@ -4585,7 +4595,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  !canOperateThread && !draftWorkspace.make
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4627,6 +4637,7 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={activeEnvironmentUnavailableState}
+                                asksForWorkspace={draftWorkspace.make !== undefined}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}

@@ -382,6 +382,7 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
+import { useEarlySend } from "../../spin/earlySend";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -523,6 +524,8 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
+  /** Spinbox picks the workspace that this draft is sent in (spin/draftWorkspace). */
+  asksForWorkspace: boolean;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -543,6 +546,8 @@ export interface ChatComposerProps {
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
+  /** The thread shows the draft's message already, which waits to be sent: none of it is drawn here. */
+  promptInThread: boolean;
 
   phase: SessionPhase;
   canInterrupt: boolean;
@@ -758,6 +763,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerDraftTarget,
     environmentId,
     canOperateThread,
+    asksForWorkspace,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
     supportsQuestionAttachments,
@@ -775,6 +781,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readPromptHistory,
     forceExpandedOnMobile,
     projectSelectionRequired,
+    promptInThread,
     phase,
     canInterrupt,
     isSendBusy,
@@ -969,6 +976,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, []);
   const questionPreparations = useQuestionAttachmentPreparation((state) => state.counts);
   const prompt = composerDraft.prompt;
+  const drawnPrompt = promptInThread ? "" : prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
@@ -2528,6 +2536,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
+  const earlySend = useEarlySend(environmentId, attachmentTargetKey, prompt, submissionBlocked);
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
@@ -3106,11 +3115,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (
-      (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
-      submissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    ) {
+    // Spinbox: where it picks the workspace, sending is what asks for one, and waits for it.
+    if (!asksForWorkspace && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      event?.preventDefault();
+      if (hasMessageToSend) {
+        earlySend.hold(() => submitComposerRef.current(dispatchMode, sendIntent, options));
+      }
+      return false;
+    }
+    if ((activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) || submissionBlocked) {
       event?.preventDefault();
       return false;
     }
@@ -5202,15 +5215,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-transition-prompt="true"
                   className={cn(
                     "min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm focus:outline-none",
-                    prompt.trim() ? "text-foreground" : "text-placeholder",
+                    drawnPrompt.trim() ? "text-foreground" : "text-placeholder",
                   )}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={expandMobileComposerStable}
                   aria-label={gt`Expand composer`}
                 >
-                  {prompt.trim() ? (
+                  {drawnPrompt.trim() ? (
                     <CollapsedComposerPromptPreview
-                      prompt={prompt}
+                      prompt={drawnPrompt}
                       skills={selectedProviderSkills}
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
@@ -5229,7 +5242,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     gt`Ask anything...`
                   )}
                 </button>
-                {collapsedComposerImagePreviews}
+                {promptInThread ? null : collapsedComposerImagePreviews}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -5350,7 +5363,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              <div className="contents" inert={speechInput.freezesEditor || undefined}>
+              <div
+                className={promptInThread ? "hidden" : "contents"}
+                inert={speechInput.freezesEditor || undefined}
+              >
                 {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
                   <ComposerQueuedAttachmentRow
                     attachments={queuedTiles}
@@ -5399,8 +5415,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
-                    cursor={composerCursor}
+                    value={activePendingProgress ? activePendingProgress.customAnswer : drawnPrompt}
+                    cursor={promptInThread ? 0 : composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
@@ -5469,6 +5485,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
                       activePendingIsResponding ||
+                      promptInThread ||
                       speechInput.freezesEditor
                     }
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
@@ -5565,7 +5582,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
+                    canOperateThread={canOperateThread || asksForWorkspace}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}
@@ -5576,7 +5593,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     stopShortcutLabel={stopShortcutLabel}
                     voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
-                    isSendHeld={composerSendHeld}
+                    isSendHeld={composerSendHeld || earlySend.held}
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
