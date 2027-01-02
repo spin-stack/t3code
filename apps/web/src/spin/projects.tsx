@@ -1,16 +1,20 @@
 // Spinbox's projects in "New thread in...". One that a workspace open here is of has Spinbox ensure its
 // workspace (window.spinboxEnsure), which this client opens with a new chat in its checkout. Any other
 // opens a chat with no server behind it yet (standIn), which sending gives a workspace.
-import { type M, msg } from "gt-react";
+import { type M, msg, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import * as Atom from "effect/reactivity/Atom";
 import { FolderGit2Icon } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
+import { toastManager } from "../components/ui/toast";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useStableCallback } from "../hooks/useStableCallback";
 import {
   savedEnvironmentId,
   type SpinboxEnvironment,
@@ -23,6 +27,8 @@ declare global {
   interface Window {
     spinboxEnsure?: (projectId: string) => Promise<unknown>;
     spinboxEnsurePreview?: (projectId: string) => Promise<unknown>;
+    /** The project the page asks for a chat on, announced by "spinbox:start", until it has begun. */
+    spinboxStarting?: unknown;
   }
 }
 
@@ -90,6 +96,54 @@ export function useStartSpinboxThread() {
     const workspaceId = ensuredWorkspace(await window.spinboxEnsure(projectId));
     await open(workspaceId, { to: "new" });
   };
+}
+
+/**
+ * spinboxStartingAtom is the start the page asks for (window.spinboxStarting), a new one each time it asks.
+ * While there is one, no other chat is begun where none is open.
+ */
+export const spinboxStartingAtom = Atom.make((get): unknown => {
+  if (typeof window === "undefined") return undefined;
+  const page = window;
+  const asked = () => get.setSelf(page.spinboxStarting);
+  page.addEventListener("spinbox:start", asked);
+  get.addFinalizer(() => page.removeEventListener("spinbox:start", asked));
+  return page.spinboxStarting;
+}).pipe(Atom.withLabel("spinbox-starting"));
+
+/**
+ * SpinboxStart begins the chat the page asks for on a project, as "New thread in..." does, once the
+ * page has told the project and the environments saved here are read. It draws nothing.
+ */
+export function SpinboxStart() {
+  const starting = useAtomValue(spinboxStartingAtom);
+  const projects = useSpinboxProjects();
+  const { isReady } = useAtomValue(environmentCatalog.catalogValueAtom);
+  const startNow = useStableCallback(useStartSpinboxThread());
+  const gt = useGT();
+  const failed = useStableCallback((error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: gt`Could not open the project`,
+      description: error instanceof Error ? error.message : String(error),
+    });
+  });
+  const begun = useRef<unknown>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes what the page framing this client asked, once what it needs is read
+  useEffect(() => {
+    if (starting === undefined || starting === begun.current) return;
+    if (!isReady || projects.length === 0) return;
+    begun.current = starting;
+    const ends = () => {
+      if (window.spinboxStarting !== starting) return;
+      window.spinboxStarting = undefined;
+      window.dispatchEvent(new Event("spinbox:start"));
+    };
+    const id = (starting as { readonly projectId?: unknown } | null)?.projectId;
+    if (!text(id) || !projects.some((p) => p.id === id)) return ends();
+    void startNow(id).catch(failed).finally(ends);
+  }, [starting, isReady, projects, startNow, failed]);
+  return null;
 }
 
 /** The "New thread in..." rows for Spinbox's projects, each run by start. */

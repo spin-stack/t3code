@@ -742,6 +742,57 @@ it("words left in a project the person is no longer in are shown, and cannot be 
   await expect.element(send).toBeDisabled();
 });
 
+/** The page asks for a chat on a project, as it does of a client that loads or of one already here. */
+const startOn = (projectId: string) => {
+  window.spinboxStarting = { projectId };
+  window.dispatchEvent(new Event("spinbox:start"));
+};
+const WEB_AND_API = [
+  { id: "p-first", name: "Web" },
+  { id: "p-second", name: "Api" },
+];
+
+it("a chat the page asks for on a project is the one the client opens on", async () => {
+  startOn("p-second");
+  await using app = await openAgents({ projects: WEB_AND_API });
+  await expect.element(page.getByRole("button", { name: "Api" })).toBeVisible();
+  await expect.element(composer()).toHaveFocus();
+  expect(window.spinboxStarting).toBeUndefined();
+  expect(app.ensured).not.toHaveBeenCalled();
+  // And no other was begun under it.
+  expect(app.router.history.length).toBe(2);
+});
+
+it("a chat the page asks for begins over the one open, and again over its own", async () => {
+  await using app = await openAgents({ projects: WEB_AND_API });
+  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  startOn("p-second");
+  await expect.element(page.getByRole("button", { name: "Api" })).toBeVisible();
+  startOn("p-first");
+  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  expect(app.ensured).not.toHaveBeenCalled();
+});
+
+it("a chat asked for on a project with a workspace open here is a new one in it", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [{ id: "p-payments", name: "payments" }, ...WEB_AND_API],
+    ensure: async () => ledger,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${app.thread.id}.`)).toBeVisible();
+  startOn("p-payments");
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  expect(app.ensured.mock.calls).toEqual([["p-payments"]]);
+  await expect.element(place()).not.toHaveTextContent("New workspace");
+});
+
+it("a chat asked for on a project the person is not in leaves them at their own", async () => {
+  startOn("p-gone");
+  await using _ = await openAgents({ projects: WEB_AND_API });
+  await expect.element(page.getByRole("button", { name: "Web" })).toBeVisible();
+  expect(window.spinboxStarting).toBeUndefined();
+});
+
 it("another of the person's projects is chosen for the words written, and no workspace is named", async () => {
   await using app = await openAgents({
     projects: [

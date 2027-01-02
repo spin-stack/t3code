@@ -1,6 +1,7 @@
 // Where this client has no workspace open, T3 Code asks for a computer to connect, and for a project
 // on it. A person of Spinbox's has projects instead, one of which a chat begins in at once, and
 // workspaces, which the list beside opens (spin/threads).
+import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { BoxIcon } from "lucide-react";
@@ -11,7 +12,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { type SpinboxEnvironment, useSpinboxEnvironments } from "./environments";
-import { useProjectsWithoutWorkspace } from "./projects";
+import { spinboxStartingAtom, useProjectsWithoutWorkspace } from "./projects";
 import { standInRef } from "./standIn";
 
 const NONE = msg("No workspace of yours can open an agent.");
@@ -28,16 +29,17 @@ const opensAgent = (environments: ReadonlyArray<SpinboxEnvironment>) =>
 export function SpinboxHome() {
   const workspaces = opensAgent(useSpinboxEnvironments());
   const projectId = useProjectsWithoutWorkspace()[0]?.id;
+  const starting = useAtomValue(spinboxStartingAtom) !== undefined;
   const router = useRouter();
   const newThread = useStableCallback(useNewThreadHandler());
   const gt = useGT();
   const m = useMessages();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a draft and goes to it, as T3's own start does, unless the person has gone elsewhere
   useEffect(() => {
-    if (projectId === undefined || router.state.location.pathname !== "/") return;
+    if (projectId === undefined || starting || router.state.location.pathname !== "/") return;
     void newThread(standInRef(projectId), { replace: true });
-  }, [projectId, newThread, router]);
-  if (projectId !== undefined) return null;
+  }, [projectId, starting, newThread, router]);
+  if (projectId !== undefined || starting) return null;
   return (
     <Empty className="flex-1">
       <EmptyHeader>
