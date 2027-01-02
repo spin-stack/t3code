@@ -23,7 +23,7 @@ import { AppRoot } from "~/AppRoot";
 // Its first transform takes seconds; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -193,17 +193,19 @@ const saved = () => [
 /**
  * Opens Agents for a person with these projects, and with no workspace, or with ledger open here and a chat
  * of it on screen. A send is answered as the page does: the workspace told, then named, then paired. ensure
- * may say which.
+ * may say which, and base what its chat starts from.
  */
 async function openAgents({
   projects,
   ensure = async () => {},
+  base = async () => ({ base: "", amiss: "" }),
   has = "none",
   width = 1280,
 }: {
   /** Undefined while the page has told none yet. */
   readonly projects: ReadonlyArray<SpinboxProject> | undefined;
   readonly ensure?: (projectId: string) => Promise<ReturnType<typeof workspace> | void>;
+  readonly base?: () => Promise<unknown>;
   readonly has?: "none" | "ledger open";
   readonly width?: number;
 }) {
@@ -236,6 +238,8 @@ async function openAgents({
       }),
     ),
   );
+  // What a worktree's send asks: the project sets its worktrees up with no command of its own.
+  stack.use(answerRpc(WS_METHODS.workspaceLayoutCommands, () => Effect.succeed({ commands: [] })));
   const thread = threadWithHistory("stand-in", 1);
   const environment = installFakeEnvironment(has === "ledger open" ? [thread] : [], {
     // In a server's order, whose first is what it picks for a thread that names none.
@@ -298,6 +302,8 @@ async function openAgents({
     return { workspaceId, dir };
   });
   stack.use(stubGlobal("spinboxEnsure", ensured));
+  const based = vi.fn((_workspaceId: string) => base());
+  stack.use(stubGlobal("spinboxThreadBase", based));
   pair.mockReset();
   pair.mockImplementation(async (workspaceId) => {
     const at = workspaceId === made.workspaceId ? made.origin : window.location.origin;
@@ -322,6 +328,7 @@ async function openAgents({
     router,
     launched,
     ensured,
+    based,
     tell,
     tellProjects,
     thread,
@@ -363,6 +370,14 @@ const place = () => page.getByRole("combobox", { name: "Run on" });
 const heading = (project: string) =>
   page.getByRole("heading").getByRole("combobox", { name: `Project: ${project}, change` });
 const project = () => page.getByRole("heading").getByRole("combobox");
+/** Has the new chat on screen run in a workspace that runs already. */
+async function runIn(label: string) {
+  await place().click();
+  await page.getByRole("option", { name: label }).click();
+  await expect.element(place()).toHaveTextContent(label);
+}
+/** Which of the workspace's checkouts the new chat on screen works in. */
+const checkout = () => page.getByRole("combobox", { name: "Workspace", exact: true });
 /** What the line under the composer has, in its order: each control by its name for a screen reader. */
 const strip = () => document.querySelector<HTMLElement>('[data-slot="composer-context-strip"]');
 const controls = () => [...(strip()?.querySelectorAll("button") ?? [])];
@@ -954,9 +969,135 @@ it("a new chat runs in a new workspace, or in any of its project's that runs, ea
   await expect.poll(() => app.launched).toHaveLength(1);
   expect(app.launched[0]).toMatchObject({
     environmentId: made.environmentId,
-    input: { initialMessage: { text: "Say what this repository is about" } },
+    input: {
+      initialMessage: { text: "Say what this repository is about" },
+      workspaceStrategy: { type: "root" },
+    },
   });
   expect(app.ensured).not.toHaveBeenCalled();
+});
+
+// Two chats in one checkout write over each other's work.
+it("a chat beside another in its workspace starts in a worktree from what the page says as it is sent", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [PAYMENTS],
+    base: async () => ({ base: "origin/main", amiss: "main could not be fetched." }),
+  });
+  await newChat();
+  await runIn("ledger");
+  await app.write("Say what this repository is about");
+  expect(app.based).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    input: {
+      initialMessage: { text: "Say what this repository is about" },
+      workspaceStrategy: { type: "worktree", baseRef: "origin/main" },
+    },
+  });
+  expect(app.launched[0]?.input.workspaceStrategy).not.toHaveProperty("startFromOrigin", true);
+  expect(app.based.mock.calls).toEqual([["w-ledger"]]);
+  expect(app.ensured).not.toHaveBeenCalled();
+  await expect.element(page.getByText("main could not be fetched.")).toBeVisible();
+});
+
+it("each of two chats sent in the background from one workspace asks where it starts", async () => {
+  const bases = ["origin/one", "origin/two"];
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [PAYMENTS],
+    base: async () => ({ base: bases.shift(), amiss: "" }),
+  });
+  await newChat();
+  await runIn("ledger");
+  for (const words of ["Say what this is about", "Say who wrote it"]) {
+    await expect.element(composer()).not.toHaveTextContent("Say");
+    await app.write(words);
+    await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+  }
+  await expect.poll(() => app.launched).toHaveLength(2);
+  expect(app.based.mock.calls).toEqual([["w-ledger"], ["w-ledger"]]);
+  expect(app.launched.map(({ input }) => input.workspaceStrategy)).toMatchObject([
+    { type: "worktree", baseRef: "origin/one" },
+    { type: "worktree", baseRef: "origin/two" },
+  ]);
+});
+
+it("the checkout a person chooses in a workspace stands, and the page is not asked for another", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [PAYMENTS],
+    base: async () => ({ base: "origin/main", amiss: "" }),
+  });
+  await newChat();
+  await runIn("ledger");
+  await expect.element(checkout()).toHaveTextContent("Own checkout");
+  await shot("own-checkout");
+  await checkout().click();
+  await expect.poll(rows).toEqual(["Own checkout", "Current checkout", "New worktree"]);
+  await shot("checkouts");
+  await page.getByRole("option", { name: "Current checkout" }).click();
+  await expect.element(checkout()).toHaveTextContent("Current checkout");
+  // And back, until it is sent.
+  await checkout().click();
+  await page.getByRole("option", { name: "Own checkout" }).click();
+  await expect.element(checkout()).toHaveTextContent("Own checkout");
+  await checkout().click();
+  await page.getByRole("option", { name: "Current checkout" }).click();
+
+  await app.write("Say what this repository is about");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    input: { workspaceStrategy: { type: "root" } },
+  });
+  expect(app.based).not.toHaveBeenCalled();
+});
+
+it("a chat a pull request was checked out for stays on its branch, and the page is not asked for another", async () => {
+  await using app = await openAgents({
+    has: "ledger open",
+    projects: [PAYMENTS],
+    base: async () => ({ base: "origin/main", amiss: "" }),
+  });
+  await newChat();
+  await runIn("ledger");
+  const draftId = DraftId.make(app.router.state.location.pathname.split("/").at(-1)!);
+  // As the pull request's dialog does, in the workspace's checkout.
+  const branch = "fix/rounding";
+  await act(() =>
+    useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+      branch,
+      worktreePath: null,
+      envMode: "local",
+      checkoutPullRequest: { url: "https://github.com/acme/payments/pull/7", branch },
+    }),
+  );
+  await expect.element(checkout()).toHaveTextContent("Current checkout");
+
+  await app.write("Say what it changes");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.launched).toHaveLength(1);
+  expect(app.launched[0]?.input.workspaceStrategy).toMatchObject({ type: "root" });
+  expect(app.based).not.toHaveBeenCalled();
+});
+
+it("the checkout of a chat in a workspace is in the one list of where it runs on a phone", async () => {
+  await using _ = await openAgents({ has: "ledger open", projects: [PAYMENTS], width: 390 });
+  openCommandPalette({ open: "new-thread-in" });
+  await page.getByRole("option", { name: /^payments/ }).click();
+  await place().click();
+  await page.getByRole("option", { name: "ledger" }).click();
+  const where = () => page.elementLocator(strip()!).getByRole("button", { name: "ledger" });
+  await where().click();
+  await expect.element(page.getByRole("menuitemradio", { name: "Own checkout" })).toBeChecked();
+  await page.getByRole("menuitemradio", { name: "New worktree" }).click();
+  await where().click();
+  await expect.element(page.getByRole("menuitemradio", { name: "New worktree" })).toBeChecked();
 });
 
 it("a workspace chosen that does not open is said, and the chat is where it was", async () => {
@@ -1065,7 +1206,10 @@ it("where a new chat runs reads in one line under it, and its project changes th
 it("a control keeps its list open when the press that opened it came from outside the client", async () => {
   await using _ = await openAgents({
     has: "ledger open",
-    projects: [{ ...PAYMENTS, runtimeMode: "auto" }, { id: "p-second", name: "Web" }],
+    projects: [
+      { ...PAYMENTS, runtimeMode: "auto" },
+      { id: "p-second", name: "Web" },
+    ],
   });
   await newChat();
   await expect.poll(under).toEqual(["Project: payments, change", "Run on", "Permissions: Auto"]);

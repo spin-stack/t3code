@@ -13,6 +13,11 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileInput } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -21,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -403,6 +408,34 @@ it("a chat the person comes to has its workspace connected then, not when the cl
   await expect.poll(() => server.connected, { timeout: 2_000 }).toBe(2);
   await expect.element(page.getByText(`Answer 0 for ${app.second.id}.`)).toBeVisible();
   expect(pair).not.toHaveBeenCalled();
+});
+
+it("a new chat's message to a workspace whose connection is lost has it connected, and goes", async () => {
+  await using app = await openChat("w16");
+  const launched: Array<string | undefined> = [];
+  using _launches = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: OrchestrationV2ThreadLaunchInput) =>
+      Effect.sync(() => {
+        launched.push(input.initialMessage?.text);
+        return { threadId: input.threadId, resumed: false };
+      }),
+  );
+  // The project's t3.json, which a send waits for: there is none.
+  using _file = answerRpc(WS_METHODS.projectsReadFile, ({ relativePath }: ProjectReadFileInput) =>
+    Effect.succeed({ relativePath, contents: "", byteLength: 0, truncated: false, exists: false }),
+  );
+  app.tell({ ...app.workspace, projectId: "p1" });
+  await createNewThreadHandler(app.router)(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("Go on here");
+  server.silent = true;
+  dropSockets();
+  // After its second failure the client waits four to eight seconds.
+  await expect.poll(() => server.failed, { timeout: 10_000 }).toBe(2);
+  server.silent = false;
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => launched, { timeout: 3_000 }).toEqual(["Go on here"]);
 });
 
 it("a chat the client moves to by itself leaves its workspace's next try as it was", async () => {
