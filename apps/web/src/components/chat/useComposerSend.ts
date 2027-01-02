@@ -2091,7 +2091,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (draftStatus === "edited") reportDraftChangedBeforeSend();
     return { result, draftReady: draftStatus === "ready", sameRoute };
   };
-  useSendInWorkspace(draftId, onSendLatest);
+  useSendInWorkspace(draftId, onSendLatest, askForWorkspace);
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     if (askForWorkspace && !sendInFlightRef.current) {
       return askForWorkspace(args[1], args[2], args[3]);

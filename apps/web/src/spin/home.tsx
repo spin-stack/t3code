@@ -11,6 +11,7 @@ import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/Co
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { draftLeftWaiting } from "./draftWorkspace";
 import { type SpinboxEnvironment, useSpinboxEnvironments } from "./environments";
 import { spinboxStartingAtom, useSpinboxProjects } from "./projects";
 import { standInRef } from "./standIn";
@@ -23,12 +24,14 @@ const opensAgent = (environments: ReadonlyArray<SpinboxEnvironment>) =>
   environments.filter((e) => e.state !== "failed");
 
 /**
- * SpinboxHome is what no chat open shows: a new one in the first of the person's projects, and without
+ * SpinboxHome is what no chat open shows: the one whose message waited as the page was loaded again
+ * (draftWorkspace), or a new one in the first of the person's projects, and without
  * a project, where their workspaces are, or how to have one.
  */
 export function SpinboxHome() {
   const workspaces = opensAgent(useSpinboxEnvironments());
-  const projectId = useSpinboxProjects()[0]?.id;
+  const projects = useSpinboxProjects();
+  const projectId = projects[0]?.id;
   const starting = useAtomValue(spinboxStartingAtom) !== undefined;
   const router = useRouter();
   const newThread = useStableCallback(useNewThreadHandler());
@@ -37,8 +40,13 @@ export function SpinboxHome() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a draft and goes to it, as T3's own start does, unless the person has gone elsewhere
   useEffect(() => {
     if (projectId === undefined || starting || router.state.location.pathname !== "/") return;
+    const draftId = draftLeftWaiting(projects);
+    if (draftId !== undefined) {
+      void router.navigate({ to: "/draft/$draftId", params: { draftId }, replace: true });
+      return;
+    }
     void newThread(standInRef(projectId), { replace: true });
-  }, [projectId, starting, newThread, router]);
+  }, [projects, projectId, starting, newThread, router]);
   if (projectId !== undefined || starting) return null;
   return (
     <Empty className="flex-1">
