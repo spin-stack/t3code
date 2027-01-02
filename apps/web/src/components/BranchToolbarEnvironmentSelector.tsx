@@ -29,6 +29,7 @@ import {
 } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { OpensList } from "~/spin/DraftProject";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
@@ -152,6 +153,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             <SelectValue />
           </span>
         </ComposerContextLabel>
+        <OpensList />
       </SharedTooltipTrigger>
       <SelectPopup
         alignItemWithTrigger={false}
